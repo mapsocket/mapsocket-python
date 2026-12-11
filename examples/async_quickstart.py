@@ -11,7 +11,7 @@ async def main() -> None:
         results = await asyncio.gather(
             *(client.track(user_id=u, latitude=lat, longitude=lng) for u, lat, lng in fixes)
         )
-        for (user_id, _, _), result in zip(fixes, results):
+        for (user_id, _, _), result in zip(fixes, results, strict=True):
             print(user_id, [e["type"] for e in result.get("events", [])])
 
 

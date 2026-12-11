@@ -4,7 +4,7 @@ The official Python client for the [MapSocket](https://mapsocket.com) API: geofe
 context, place search and elevation. Sync and async clients, typed responses, automatic retries, and
 webhook signature verification.
 
-- Python 3.9+
+- Python 3.10+
 - One dependency: [httpx](https://www.python-httpx.org/)
 - Full API reference: https://mapsocket.com/docs/api/
 
