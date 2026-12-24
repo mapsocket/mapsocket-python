@@ -28,6 +28,7 @@ __all__ = [
     "FraudCheckResult",
     "FraudInfo",
     "FraudLevel",
+    "FraudNetwork",
     "FraudSignal",
     "FraudSignalCode",
     "FraudSignalRecord",
@@ -298,6 +299,21 @@ class FraudSignalRecord(FraudSignal, total=False):
     createdAt: str
 
 
+class FraudNetwork(TypedDict, total=False):
+    """What the network fraud signals learned about the end user's IP. The address itself is never stored or
+    returned. ``None`` in its place when the signals didn't run (not turned on, not on the plan, no usable IP, or a
+    private or reserved address)."""
+
+    country: Optional[str]
+    """The IP's country (ISO 3166-1 alpha-2), if known."""
+    asn: Optional[int]
+    """The IP's autonomous system number, if known."""
+    asnOrg: Optional[str]
+    """The organisation the AS belongs to, if known."""
+    kinds: List[str]
+    """Network kinds the IP falls in, e.g. ``tor`` or ``datacenter``."""
+
+
 class FraudInfo(TypedDict, total=False):
     """A user's fraud state as of their last fix."""
 
@@ -318,6 +334,8 @@ class FraudInfo(TypedDict, total=False):
     """One of :class:`FraudLevel`'s values (``low`` under 30, ``medium`` from 30, ``high`` from 70 by default)."""
     signals: List[FraudSignal]
     """What fired on the last fix."""
+    network: Optional[FraudNetwork]
+    """What the network signals learned about the last fix's IP, or ``None``."""
     lastMockedAt: Optional[str]
     lastJumpedAt: Optional[str]
     lastInaccurateAt: Optional[str]
@@ -508,6 +526,8 @@ class FraudCheck(TypedDict, total=False):
     """A fraud rule would make this fix location-only (no geofence, place, region or beacon events)."""
     wouldBlock: bool
     """A fraud rule would block the user with this fix."""
+    network: Optional[FraudNetwork]
+    """What the network signals learned about the IP, or ``None``."""
 
 
 class FraudCheckResult(TypedDict, total=False):

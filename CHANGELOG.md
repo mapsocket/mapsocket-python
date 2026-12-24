@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `FraudInfo["network"]` and `FraudCheck["network"]` (type `FraudNetwork`): the IP's country, ASN, AS organisation
+  and network kinds, or `None` when the network signals didn't run. The address itself is never returned.
 - `track()` and `fraud.check()` argument `ip`: the end user's IP for the network fraud signals, sent from your server.
 - `FraudSignalCode` gains the network codes `IP_TOR`, `IP_DATACENTER`, `IP_VPN`, `IP_PROXY`, `IP_COUNTRY_MISMATCH` and
   `IP_FAR`.
