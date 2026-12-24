@@ -12,6 +12,9 @@ from mapsocket import EventType, FraudLevel, FraudSignalCode, MapSocket, MapSock
 
 Call = Callable[[MapSocket], Any]
 
+NONCE = "n" * 43
+DEVICE = {"platform": "android", "verdict": "failed", "attestedAt": "2026-12-25T09:00:00Z", "expiresAt": None}
+
 CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optional[Dict[str, str]]]] = [
     # (id, call, method, path, response json, expected return, expected body, expected query)
     (
@@ -404,12 +407,19 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
             rooted=False,
             webdriver=True,
             ip="203.0.113.7",
+            time_zone="Europe/Lisbon",
             recorded_at="2026-12-20T10:00:00Z",
         ),
         "POST",
         "/fraud/check",
-        {"fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False}, "country": None},
-        {"fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False}, "country": None},
+        {
+            "fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False, "device": DEVICE},
+            "country": None,
+        },
+        {
+            "fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False, "device": DEVICE},
+            "country": None,
+        },
         {
             "latitude": 38.7,
             "longitude": -9.1,
@@ -420,6 +430,7 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
             "rooted": False,
             "webdriver": True,
             "ip": "203.0.113.7",
+            "timeZone": "Europe/Lisbon",
             "recordedAt": "2026-12-20T10:00:00Z",
         },
         None,
@@ -453,6 +464,45 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
         },
     ),
     ("fraud.list_signals empty", lambda c: c.fraud.list_signals(), "GET", "/fraud/signals", {}, [], None, {}),
+    (
+        "fraud.challenge",
+        lambda c: c.fraud.challenge(platform="android", user_id="u1", device_id="d1"),
+        "POST",
+        "/fraud/challenge",
+        {"nonce": NONCE, "expiresAt": "2026-12-25T10:05:00Z"},
+        {"nonce": NONCE, "expiresAt": "2026-12-25T10:05:00Z"},
+        {"platform": "android", "userId": "u1", "deviceId": "d1"},
+        None,
+    ),
+    (
+        "fraud.attest android",
+        lambda c: c.fraud.attest(platform="android", user_id="u1", device_id="d1", nonce=NONCE, token="tok"),
+        "POST",
+        "/fraud/attest",
+        {"verdict": "passed", "expiresAt": "2026-12-26T10:00:00Z"},
+        {"verdict": "passed", "expiresAt": "2026-12-26T10:00:00Z"},
+        {"platform": "android", "userId": "u1", "deviceId": "d1", "nonce": NONCE, "token": "tok"},
+        None,
+    ),
+    (
+        "fraud.attest ios",
+        lambda c: c.fraud.attest(
+            platform="ios", user_id="u1", device_id="d2", nonce=NONCE, key_id="a2V5", attestation="YXR0"
+        ),
+        "POST",
+        "/fraud/attest",
+        {"verdict": "unknown", "expiresAt": None},
+        {"verdict": "unknown", "expiresAt": None},
+        {
+            "platform": "ios",
+            "userId": "u1",
+            "deviceId": "d2",
+            "nonce": NONCE,
+            "keyId": "a2V5",
+            "attestation": "YXR0",
+        },
+        None,
+    ),
 ]
 
 
@@ -518,6 +568,50 @@ def test_track_sends_device_signals(client: MapSocket, mock: respx.MockRouter) -
     assert EventType.parse(result["events"][0]["type"]) is EventType.FAILED_FRAUD_CHECK
     assert EventType.parse("user.blocked") is EventType.BLOCKED
     assert FraudSignalCode.parse("fraud_ip_tor") is FraudSignalCode.IP_TOR
+    assert FraudSignalCode.parse("fraud_integrity_failed") is FraudSignalCode.INTEGRITY_FAILED
+    assert FraudSignalCode.parse("fraud_attestation_failed") is FraudSignalCode.ATTESTATION_FAILED
+    assert FraudSignalCode.parse("fraud_no_attestation") is FraudSignalCode.NO_ATTESTATION
+    assert FraudSignalCode.parse("fraud_timezone_mismatch") is FraudSignalCode.TIMEZONE_MISMATCH
+    assert len(FraudSignalCode) == 26
+
+
+def test_track_sends_time_zone(client: MapSocket, mock: respx.MockRouter) -> None:
+    device = {"platform": "ios", "verdict": "passed", "attestedAt": "2026-12-25T09:00:00Z", "expiresAt": None}
+    route = mock.post("/track").respond(200, json={"user": {"userId": "u1", "fraud": {"device": device}}})
+    result = client.track(user_id="u1", latitude=1, longitude=2, time_zone="Asia/Karachi")
+    assert json.loads(route.calls.last.request.content) == {
+        "userId": "u1",
+        "latitude": 1,
+        "longitude": 2,
+        "timeZone": "Asia/Karachi",
+    }
+    assert result["user"]["fraud"]["device"] == device
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (402, "plan_limit"),
+        (409, "attestation_off"),
+        (409, "attestation_not_configured"),
+        (409, "attestation_key_unknown"),
+        (400, "invalid_nonce"),
+        (400, "invalid_attestation"),
+    ],
+)
+def test_attestation_errors(client: MapSocket, mock: respx.MockRouter, status: int, code: str) -> None:
+    error = {"error": {"code": code, "message": code}}
+    challenge = mock.post("/fraud/challenge").respond(status, json=error)
+    attest = mock.post("/fraud/attest").respond(status, json=error)
+    with pytest.raises(MapSocketError) as info:
+        client.fraud.challenge(platform="ios", user_id="u1", device_id="d1")
+    assert (info.value.status, info.value.code) == (status, code)
+    with pytest.raises(MapSocketError) as info:
+        client.fraud.attest(
+            platform="ios", user_id="u1", device_id="d1", nonce=NONCE, key_id="k", assertion="a"
+        )
+    assert (info.value.status, info.value.code) == (status, code)
+    assert challenge.call_count == 1 and attest.call_count == 1
 
 
 def test_fraud_get_user_escapes_and_defaults_signals(client: MapSocket, mock: respx.MockRouter) -> None:

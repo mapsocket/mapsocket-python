@@ -83,13 +83,30 @@ asyncio.run(main())
 | `client.places.list / create / delete` | `/v1/places`, `/v1/places/{id}` |
 | `client.fraud.block(user_ids, duration_ms=, description=)` / `unblock(user_ids)` | `POST /v1/fraud/block`, `/v1/fraud/unblock` |
 | `client.fraud.check(latitude=, longitude=, user_id=, ...)` (the fields `track` takes; paid plans) | `POST /v1/fraud/check` |
+| `client.fraud.get_user(user_id)` | `GET /v1/fraud/users/{userId}` |
+| `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
+| `client.fraud.challenge(platform=, user_id=, device_id=)` (either key; paid plans) | `POST /v1/fraud/challenge` |
+| `client.fraud.attest(platform=, user_id=, device_id=, nonce=, token=, key_id=, attestation=, assertion=)` (either key; paid plans) | `POST /v1/fraud/attest` |
 
 Pass the end user's IP as `ip=` to `track()` and `fraud.check()` so the network signals (Tor, datacenter, IP country)
 run on their address rather than your server's. Without it, those signals are skipped. They run on paid plans once
 the project turns on network signals in its fraud settings. MapSocket keeps only facts derived from the IP
 (returned as `fraud["network"]`), never the address.
-| `client.fraud.get_user(user_id)` | `GET /v1/fraud/users/{userId}` |
-| `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
+
+Pass the device's IANA time zone as `time_zone=` (e.g. `"Europe/Lisbon"`, at most 64 characters) to `track()` and
+`fraud.check()` for the time-zone signal (`fraud_timezone_mismatch`, arriving with an API update), which compares it
+with the zone at the coordinate. The API refuses an unknown name with 400 `invalid_input`.
+
+Device attestation (Play Integrity on Android, App Attest on iOS) normally runs inside the MapSocket mobile SDKs.
+`fraud.challenge()` and `fraud.attest()` are for relaying it through your server for your own app: get a nonce, have
+the app produce a token (Android, `token=`) or an attestation or assertion (iOS, `key_id=` with `attestation=` the
+first time, then `assertion=`) with it, and send that back. The verdict is stored for the device and returned as
+`fraud["device"]` (`{"platform", "verdict", "attestedAt", "expiresAt"}`, or `None`), and a failed verdict raises
+`fraud_integrity_failed` or `fraud_attestation_failed`. Both need a paid plan and attestation turned on and set up in
+the project's fraud settings, else 402 `plan_limit`, 409 `attestation_off` or `attestation_not_configured`. A nonce
+is single use and lasts 5 minutes: `attest()` answers 400 `invalid_nonce` for a used or expired one (including when a
+retry follows an attempt that got through), and the fix is a new `challenge()`. Other errors: 400
+`invalid_attestation`, 409 `attestation_key_unknown` and 429 `rate_limited` (10 challenges a minute per device).
 
 Arguments are snake_case keywords; the SDK sends the API's camelCase JSON. Responses are plain dicts with the
 API's camelCase keys, typed as `TypedDict`s (`mapsocket.types.Geofence`, `Trip`, `GeoEvent`, `TrackedUser`, ...)

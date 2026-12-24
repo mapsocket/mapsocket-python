@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `fraud.challenge(platform=, user_id=, device_id=)` (`POST /v1/fraud/challenge`) and `fraud.attest(...)`
+  (`POST /v1/fraud/attest`): relay device attestation (Play Integrity, App Attest) for your own app through your
+  server, with either key. The mobile SDKs normally do this themselves. New types `FraudChallenge`,
+  `FraudAttestResult` and `FraudPlatform`.
+- `FraudInfo["device"]` and `FraudCheck["device"]` (type `FraudDevice`): the device's platform, attestation verdict,
+  `attestedAt` and `expiresAt`, or `None`.
+- `track()` and `fraud.check()` argument `time_zone`: the device's IANA time zone.
+- `FraudSignalCode` gains `INTEGRITY_FAILED`, `ATTESTATION_FAILED`, `NO_ATTESTATION` and `TIMEZONE_MISMATCH`.
+
+### Fixed
+
+- README: the note on `ip` no longer splits the endpoint table.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

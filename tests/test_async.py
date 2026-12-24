@@ -100,3 +100,31 @@ async def test_async_fraud(aclient: AsyncMapSocket, mock: respx.MockRouter) -> N
     }
     assert (await aclient.fraud.get_user("u1"))["userId"] == "u1"
     assert await aclient.fraud.list_signals(user_id="u1") == [{"id": "s1"}]
+
+    challenge = mock.post("/fraud/challenge").respond(
+        200, json={"nonce": "n", "expiresAt": "2026-12-25T10:05:00Z"}
+    )
+    attest = mock.post("/fraud/attest").respond(
+        200, json={"verdict": "passed", "expiresAt": "2026-12-26T10:00:00Z"}
+    )
+    assert (await aclient.fraud.challenge(platform="ios", user_id="u1", device_id="d1"))["nonce"] == "n"
+    assert json.loads(challenge.calls.last.request.content) == {
+        "platform": "ios",
+        "userId": "u1",
+        "deviceId": "d1",
+    }
+    attested = await aclient.fraud.attest(
+        platform="ios", user_id="u1", device_id="d1", nonce="n", key_id="k", assertion="a"
+    )
+    assert attested["verdict"] == "passed"
+    assert json.loads(attest.calls.last.request.content) == {
+        "platform": "ios",
+        "userId": "u1",
+        "deviceId": "d1",
+        "nonce": "n",
+        "keyId": "k",
+        "assertion": "a",
+    }
+    track = mock.post("/track").respond(200, json={"user": {"userId": "u1"}, "events": []})
+    await aclient.track(user_id="u1", latitude=1, longitude=2, time_zone="Europe/Lisbon")
+    assert json.loads(track.calls.last.request.content)["timeZone"] == "Europe/Lisbon"
