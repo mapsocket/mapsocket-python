@@ -31,10 +31,6 @@ __all__ = ["AsyncMapSocket", "MapSocket"]
 MAX_ELEVATION_POINTS = 100
 
 
-def _track(**fields: Any) -> Request:
-    return Request("POST", "/track", json=fix_body(**fields))
-
-
 def _context(latitude: float, longitude: float) -> Request:
     return Request("GET", "/context", params={"coordinates": lat_lng(latitude, longitude)})
 
@@ -149,7 +145,7 @@ class MapSocket:
         ``speed`` (m/s), ``course`` (degrees), ``emulator``, ``rooted`` and ``webdriver`` are what the device reports;
         they only add to the user's fraud score.
         """
-        req = _track(
+        body = fix_body(
             user_id=user_id,
             latitude=latitude,
             longitude=longitude,
@@ -173,7 +169,7 @@ class MapSocket:
             recorded_at=recorded_at,
             updated_at=updated_at,
         )
-        return cast(TrackResult, self._transport.send(req))
+        return cast(TrackResult, self._transport.send(Request("POST", "/track", json=body)))
 
     def context(self, latitude: float, longitude: float) -> ContextResult:
         """``GET /v1/context``: geofences, place, country and state at a point. Records nothing."""
@@ -282,7 +278,7 @@ class AsyncMapSocket:
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
     ) -> TrackResult:
-        req = _track(
+        body = fix_body(
             user_id=user_id,
             latitude=latitude,
             longitude=longitude,
@@ -306,7 +302,7 @@ class AsyncMapSocket:
             recorded_at=recorded_at,
             updated_at=updated_at,
         )
-        return cast(TrackResult, await self._transport.send(req))
+        return cast(TrackResult, await self._transport.send(Request("POST", "/track", json=body)))
 
     async def context(self, latitude: float, longitude: float) -> ContextResult:
         return cast(ContextResult, await self._transport.send(_context(latitude, longitude)))

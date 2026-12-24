@@ -18,10 +18,6 @@ from ._base import AsyncResource, SyncResource
 __all__ = ["AsyncFraud", "Fraud"]
 
 
-def _check(**fields: Any) -> Request:
-    return Request("POST", "/fraud/check", json=fix_body(**fields))
-
-
 def _user(user_id: str) -> Request:
     return Request("GET", f"/fraud/users/{path_segment(user_id)}")
 
@@ -95,7 +91,7 @@ class Fraud(SyncResource):
         """``POST /v1/fraud/check`` (paid plans): score a fix the way ``track`` would, without storing it or changing
         the user. With ``user_id``, the user's recent fixes and block state count. Counts as an API call.
         """
-        req = _check(
+        body = fix_body(
             user_id=user_id,
             latitude=latitude,
             longitude=longitude,
@@ -119,7 +115,7 @@ class Fraud(SyncResource):
             recorded_at=recorded_at,
             updated_at=updated_at,
         )
-        return cast(FraudCheckResult, self._t.send(req))
+        return cast(FraudCheckResult, self._t.send(Request("POST", "/fraud/check", json=body)))
 
     def get_user(self, user_id: str) -> FraudUserResult:
         """``GET /v1/fraud/users/{userId}``: the user's current fraud state and their latest signals (up to 50)."""
@@ -189,7 +185,7 @@ class AsyncFraud(AsyncResource):
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
     ) -> FraudCheckResult:
-        req = _check(
+        body = fix_body(
             user_id=user_id,
             latitude=latitude,
             longitude=longitude,
@@ -213,7 +209,7 @@ class AsyncFraud(AsyncResource):
             recorded_at=recorded_at,
             updated_at=updated_at,
         )
-        return cast(FraudCheckResult, await self._t.send(req))
+        return cast(FraudCheckResult, await self._t.send(Request("POST", "/fraud/check", json=body)))
 
     async def get_user(self, user_id: str) -> FraudUserResult:
         return _user_result(await self._t.send(_user(user_id)))
