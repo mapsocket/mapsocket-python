@@ -2,11 +2,46 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union, cast
 
-from .._core import Request
-from ..types import FraudBlockItem, FraudBlockResult, FraudUnblockResult
+from .._core import NOT_GIVEN, DateLike, NotGiven, Request, fix_body, path_segment, query
+from ..types import (
+    BeaconSighting,
+    DeviceType,
+    FraudBlockItem,
+    FraudBlockResult,
+    FraudCheckResult,
+    FraudSignalRecord,
+    FraudUnblockResult,
+    FraudUserResult,
+)
 from ._base import AsyncResource, SyncResource
 
 __all__ = ["AsyncFraud", "Fraud"]
+
+
+def _check(**fields: Any) -> Request:
+    return Request("POST", "/fraud/check", json=fix_body(**fields))
+
+
+def _user(user_id: str) -> Request:
+    return Request("GET", f"/fraud/users/{path_segment(user_id)}")
+
+
+def _signals(
+    user_id: Optional[str],
+    code: Optional[str],
+    since: Optional[DateLike],
+    before: Optional[str],
+    limit: Optional[int],
+) -> Request:
+    params = query({"userId": user_id, "code": code, "since": since, "before": before, "limit": limit})
+    return Request("GET", "/fraud/signals", params=params, unwrap="signals")
+
+
+def _user_result(body: Any) -> FraudUserResult:
+    out = cast(FraudUserResult, body)
+    if isinstance(body, dict) and body.get("signals") is None:
+        out["signals"] = []
+    return out
 
 
 def _block(
@@ -28,7 +63,84 @@ def _unblock(user_ids: Sequence[str]) -> Request:
 
 
 class Fraud(SyncResource):
-    """Block and unblock tracked users (secret key). Blocked users fail the fraud check."""
+    """Fraud checks (secret key): score a fix, read a user's fraud state and signals, block and unblock users.
+    Blocked users fail the fraud check."""
+
+    def check(
+        self,
+        *,
+        user_id: Union[str, NotGiven] = NOT_GIVEN,
+        latitude: float,
+        longitude: float,
+        accuracy: Union[float, NotGiven] = NOT_GIVEN,
+        device_id: Union[str, NotGiven] = NOT_GIVEN,
+        stopped: Union[bool, NotGiven] = NOT_GIVEN,
+        foreground: Union[bool, NotGiven] = NOT_GIVEN,
+        description: Union[str, NotGiven] = NOT_GIVEN,
+        metadata: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+        device_type: Union[DeviceType, NotGiven] = NOT_GIVEN,
+        device_os: Union[str, NotGiven] = NOT_GIVEN,
+        device_make: Union[str, NotGiven] = NOT_GIVEN,
+        device_model: Union[str, NotGiven] = NOT_GIVEN,
+        mocked: Union[bool, NotGiven] = NOT_GIVEN,
+        speed: Union[float, NotGiven] = NOT_GIVEN,
+        course: Union[float, NotGiven] = NOT_GIVEN,
+        emulator: Union[bool, NotGiven] = NOT_GIVEN,
+        rooted: Union[bool, NotGiven] = NOT_GIVEN,
+        webdriver: Union[bool, NotGiven] = NOT_GIVEN,
+        beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
+        recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
+        updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
+    ) -> FraudCheckResult:
+        """``POST /v1/fraud/check`` (paid plans): score a fix the way ``track`` would, without storing it or changing
+        the user. With ``user_id``, the user's recent fixes and block state count. Counts as an API call.
+        """
+        req = _check(
+            user_id=user_id,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy=accuracy,
+            device_id=device_id,
+            stopped=stopped,
+            foreground=foreground,
+            description=description,
+            metadata=metadata,
+            device_type=device_type,
+            device_os=device_os,
+            device_make=device_make,
+            device_model=device_model,
+            mocked=mocked,
+            speed=speed,
+            course=course,
+            emulator=emulator,
+            rooted=rooted,
+            webdriver=webdriver,
+            beacons=beacons,
+            recorded_at=recorded_at,
+            updated_at=updated_at,
+        )
+        return cast(FraudCheckResult, self._t.send(req))
+
+    def get_user(self, user_id: str) -> FraudUserResult:
+        """``GET /v1/fraud/users/{userId}``: the user's current fraud state and their latest signals (up to 50)."""
+        return _user_result(self._t.send(_user(user_id)))
+
+    def list_signals(
+        self,
+        *,
+        user_id: Optional[str] = None,
+        code: Optional[str] = None,
+        since: Optional[DateLike] = None,
+        before: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[FraudSignalRecord]:
+        """``GET /v1/fraud/signals``: the signals that fired, newest first.
+
+        ``limit`` is 1-100 (default 50). To page back, pass ``before`` = the last signal's ``id``.
+        """
+        return cast(
+            List[FraudSignalRecord], self._t.send(_signals(user_id, code, since, before, limit)) or []
+        )
 
     def block(
         self,
@@ -50,6 +162,74 @@ class Fraud(SyncResource):
 
 class AsyncFraud(AsyncResource):
     """Async version of :class:`Fraud`."""
+
+    async def check(
+        self,
+        *,
+        user_id: Union[str, NotGiven] = NOT_GIVEN,
+        latitude: float,
+        longitude: float,
+        accuracy: Union[float, NotGiven] = NOT_GIVEN,
+        device_id: Union[str, NotGiven] = NOT_GIVEN,
+        stopped: Union[bool, NotGiven] = NOT_GIVEN,
+        foreground: Union[bool, NotGiven] = NOT_GIVEN,
+        description: Union[str, NotGiven] = NOT_GIVEN,
+        metadata: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+        device_type: Union[DeviceType, NotGiven] = NOT_GIVEN,
+        device_os: Union[str, NotGiven] = NOT_GIVEN,
+        device_make: Union[str, NotGiven] = NOT_GIVEN,
+        device_model: Union[str, NotGiven] = NOT_GIVEN,
+        mocked: Union[bool, NotGiven] = NOT_GIVEN,
+        speed: Union[float, NotGiven] = NOT_GIVEN,
+        course: Union[float, NotGiven] = NOT_GIVEN,
+        emulator: Union[bool, NotGiven] = NOT_GIVEN,
+        rooted: Union[bool, NotGiven] = NOT_GIVEN,
+        webdriver: Union[bool, NotGiven] = NOT_GIVEN,
+        beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
+        recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
+        updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
+    ) -> FraudCheckResult:
+        req = _check(
+            user_id=user_id,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy=accuracy,
+            device_id=device_id,
+            stopped=stopped,
+            foreground=foreground,
+            description=description,
+            metadata=metadata,
+            device_type=device_type,
+            device_os=device_os,
+            device_make=device_make,
+            device_model=device_model,
+            mocked=mocked,
+            speed=speed,
+            course=course,
+            emulator=emulator,
+            rooted=rooted,
+            webdriver=webdriver,
+            beacons=beacons,
+            recorded_at=recorded_at,
+            updated_at=updated_at,
+        )
+        return cast(FraudCheckResult, await self._t.send(req))
+
+    async def get_user(self, user_id: str) -> FraudUserResult:
+        return _user_result(await self._t.send(_user(user_id)))
+
+    async def list_signals(
+        self,
+        *,
+        user_id: Optional[str] = None,
+        code: Optional[str] = None,
+        since: Optional[DateLike] = None,
+        before: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[FraudSignalRecord]:
+        return cast(
+            List[FraudSignalRecord], await self._t.send(_signals(user_id, code, since, before, limit)) or []
+        )
 
     async def block(
         self,

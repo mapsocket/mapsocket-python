@@ -24,8 +24,15 @@ __all__ = [
     "EventVerification",
     "FraudBlockItem",
     "FraudBlockResult",
+    "FraudCheck",
+    "FraudCheckResult",
     "FraudInfo",
+    "FraudLevel",
+    "FraudSignal",
+    "FraudSignalCode",
+    "FraudSignalRecord",
     "FraudUnblockResult",
+    "FraudUserResult",
     "GeoEvent",
     "Geofence",
     "GeofenceCheckResult",
@@ -85,6 +92,8 @@ class EventType(str, enum.Enum):
     ARRIVED_AT_TRIP_DESTINATION = "user.arrived_at_trip_destination"
     ARRIVED_AT_WRONG_TRIP_DESTINATION = "user.arrived_at_wrong_trip_destination"
     STOPPED_TRIP = "user.stopped_trip"
+    FAILED_FRAUD_CHECK = "user.failed_fraud_check"
+    BLOCKED = "user.blocked"
 
     def __str__(self) -> str:
         return self.value
@@ -92,6 +101,58 @@ class EventType(str, enum.Enum):
     @classmethod
     def parse(cls, value: str) -> Union[EventType, str]:
         """The matching member, or ``value`` unchanged when the type is one the SDK doesn't know yet."""
+        try:
+            return cls(value)
+        except ValueError:
+            return value
+
+
+class FraudLevel(str, enum.Enum):
+    """Known fraud risk levels. ``level`` is a plain string, so compare with ``==``; :meth:`parse` keeps new values."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+    def __str__(self) -> str:
+        return self.value
+
+    @classmethod
+    def parse(cls, value: str) -> Union[FraudLevel, str]:
+        """The matching member, or ``value`` unchanged when the level is one the SDK doesn't know yet."""
+        try:
+            return cls(value)
+        except ValueError:
+            return value
+
+
+class FraudSignalCode(str, enum.Enum):
+    """Known fraud signal codes (``signals[].code``, ``failureReasons``). Compare with ``==``; :meth:`parse` keeps
+    codes the SDK doesn't know yet."""
+
+    JUMPED_SINGLE_DEVICE = "fraud_jumped_single_device"
+    JUMPED_MULTIPLE_DEVICES = "fraud_jumped_multiple_devices"
+    MOCKED_FROM_MOCK_PROVIDER = "fraud_mocked_from_mock_provider"
+    INACCURATE_EXCEEDED_ACCURACY_THRESHOLD = "fraud_inaccurate_exceeded_accuracy_threshold"
+    COUNTRY_NOT_ALLOWED = "country_not_allowed"
+    USER_BLOCKED = "user_blocked"
+    TELEPORT_PATTERN = "fraud_teleport_pattern"
+    SPEED_MISMATCH = "fraud_speed_mismatch"
+    TOO_REGULAR = "fraud_too_regular"
+    STATIC_PRECISION = "fraud_static_precision"
+    CLOCK_SKEW = "fraud_clock_skew"
+    SHARED_DEVICE = "fraud_shared_device"
+    CROWDED_SPOT = "fraud_crowded_spot"
+    EMULATOR = "fraud_emulator"
+    ROOTED = "fraud_rooted"
+    AUTOMATION = "fraud_automation"
+
+    def __str__(self) -> str:
+        return self.value
+
+    @classmethod
+    def parse(cls, value: str) -> Union[FraudSignalCode, str]:
+        """The matching member, or ``value`` unchanged when the code is one the SDK doesn't know yet."""
         try:
             return cls(value)
         except ValueError:
@@ -210,16 +271,47 @@ class GeoEvent(TypedDict, total=False):
     actualCreatedAt: str
 
 
+class FraudSignal(TypedDict, total=False):
+    """A signal that fired on a fix."""
+
+    code: str
+    """One of :class:`FraudSignalCode`'s values, or a newer code."""
+    weight: int
+    """What it added to the score."""
+    data: Dict[str, Any]
+    """What the check saw, e.g. ``{"speedKmh": 4200}``."""
+
+
+class FraudSignalRecord(FraudSignal, total=False):
+    """A signal kept in the user's history (``fraud.list_signals``, ``fraud.get_user``)."""
+
+    id: str
+    """Pass as ``before`` to get the next (older) page."""
+    userId: str
+    deviceId: Optional[str]
+    createdAt: str
+
+
 class FraudInfo(TypedDict, total=False):
+    """A user's fraud state as of their last fix."""
+
     passed: bool
     bypassed: bool
     blocked: bool
     blockedUntil: Optional[str]
+    blockDescription: Optional[str]
+    """The note given when the user was blocked."""
     mocked: bool
     jumped: bool
     inaccurate: bool
     countryNotAllowed: bool
     failureReasons: List[str]
+    score: int
+    """Risk score of the last fix: the weights of its signals added up, at most 100. Absent before the first scored fix."""
+    level: str
+    """One of :class:`FraudLevel`'s values (``low`` under 30, ``medium`` from 30, ``high`` from 70 by default)."""
+    signals: List[FraudSignal]
+    """What fired on the last fix."""
     lastMockedAt: Optional[str]
     lastJumpedAt: Optional[str]
     lastInaccurateAt: Optional[str]
@@ -389,6 +481,40 @@ class FraudBlockResult(TypedDict, total=False):
 
 class FraudUnblockResult(TypedDict, total=False):
     unblocked: int
+
+
+class FraudCheck(TypedDict, total=False):
+    """How a fix would score. Nothing is stored and the user doesn't change."""
+
+    passed: bool
+    score: int
+    level: str
+    """One of :class:`FraudLevel`'s values, or a newer level."""
+    signals: List[FraudSignal]
+    failureReasons: List[str]
+    blocked: bool
+    bypassed: bool
+    mocked: bool
+    jumped: bool
+    inaccurate: bool
+    countryNotAllowed: bool
+    wouldSuppressEvents: bool
+    """A fraud rule would make this fix location-only (no geofence, place, region or beacon events)."""
+    wouldBlock: bool
+    """A fraud rule would block the user with this fix."""
+
+
+class FraudCheckResult(TypedDict, total=False):
+    fraud: FraudCheck
+    country: Optional[RegionRef]
+
+
+class FraudUserResult(TypedDict, total=False):
+    userId: str
+    fraud: FraudInfo
+    """The user's current fraud state."""
+    signals: List[FraudSignalRecord]
+    """Their latest signals (up to 50), newest first."""
 
 
 class WebhookEvent(TypedDict, total=False):

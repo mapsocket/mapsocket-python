@@ -82,3 +82,21 @@ async def test_async_context_manager(mock: respx.MockRouter) -> None:
     async with AsyncMapSocket(KEY) as client:
         assert (await client.elevation([(1.0, 2.0)]))["units"] == "m"
     assert client._transport.http.is_closed
+
+
+async def test_async_fraud(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    check = mock.post("/fraud/check").respond(
+        200, json={"fraud": {"passed": True, "score": 0}, "country": None}
+    )
+    mock.get("/fraud/users/u1").respond(200, json={"userId": "u1", "fraud": {"passed": True}, "signals": []})
+    mock.get("/fraud/signals").respond(200, json={"signals": [{"id": "s1"}]})
+    result = await aclient.fraud.check(user_id="u1", latitude=1, longitude=2, webdriver=True)
+    assert result["fraud"]["score"] == 0
+    assert json.loads(check.calls.last.request.content) == {
+        "userId": "u1",
+        "latitude": 1,
+        "longitude": 2,
+        "webdriver": True,
+    }
+    assert (await aclient.fraud.get_user("u1"))["userId"] == "u1"
+    assert await aclient.fraud.list_signals(user_id="u1") == [{"id": "s1"}]

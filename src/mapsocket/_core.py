@@ -108,10 +108,70 @@ def to_point(value: Union[Tuple[float, float], Sequence[float], Mapping[str, Any
 
 
 def path_segment(value: str) -> str:
-    """Percent-encode one path segment (tags may contain ``:``; ids are user-supplied)."""
+    """Percent-encode one path segment (tags may contain ``:``; ids are user-supplied).
+
+    ``.`` and ``..`` are refused: URLs resolve them (escaped or not), so the request would reach another endpoint.
+    """
     from urllib.parse import quote
 
-    return quote(str(value), safe="")
+    text = str(value)
+    if text in (".", ".."):
+        raise MapSocketError(0, "invalid_request", f'"{text}" can\'t be used in a URL path')
+    return quote(text, safe="")
+
+
+def fix_body(
+    *,
+    user_id: Union[str, NotGiven],
+    latitude: float,
+    longitude: float,
+    accuracy: Union[float, NotGiven],
+    device_id: Union[str, NotGiven],
+    stopped: Union[bool, NotGiven],
+    foreground: Union[bool, NotGiven],
+    description: Union[str, NotGiven],
+    metadata: Union[Mapping[str, Any], NotGiven],
+    device_type: Union[str, NotGiven],
+    device_os: Union[str, NotGiven],
+    device_make: Union[str, NotGiven],
+    device_model: Union[str, NotGiven],
+    mocked: Union[bool, NotGiven],
+    speed: Union[float, NotGiven],
+    course: Union[float, NotGiven],
+    emulator: Union[bool, NotGiven],
+    rooted: Union[bool, NotGiven],
+    webdriver: Union[bool, NotGiven],
+    beacons: Union[Sequence[Mapping[str, Any]], NotGiven],
+    recorded_at: Union[DateLike, NotGiven],
+    updated_at: Union[DateLike, NotGiven],
+) -> Dict[str, Any]:
+    """The JSON body of one location fix, as ``POST /v1/track`` and ``POST /v1/fraud/check`` take it."""
+    return compact(
+        {
+            "userId": user_id,
+            "latitude": latitude,
+            "longitude": longitude,
+            "accuracy": accuracy,
+            "deviceId": device_id,
+            "stopped": stopped,
+            "foreground": foreground,
+            "description": description,
+            "metadata": dict(metadata) if isinstance(metadata, Mapping) else metadata,
+            "deviceType": device_type,
+            "deviceOS": device_os,
+            "deviceMake": device_make,
+            "deviceModel": device_model,
+            "mocked": mocked,
+            "speed": speed,
+            "course": course,
+            "emulator": emulator,
+            "rooted": rooted,
+            "webdriver": webdriver,
+            "beacons": [dict(b) for b in beacons] if not isinstance(beacons, NotGiven) else beacons,
+            "recordedAt": recorded_at,
+            "updatedAt": updated_at,
+        }
+    )
 
 
 @dataclass

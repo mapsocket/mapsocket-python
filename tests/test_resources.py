@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, Optional
 import pytest
 import respx
 
-from mapsocket import EventType, MapSocket
+from mapsocket import EventType, FraudLevel, FraudSignalCode, MapSocket, MapSocketError
 
 Call = Callable[[MapSocket], Any]
 
@@ -392,6 +392,65 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
         {"items": [{"userId": "u1"}]},
         None,
     ),
+    (
+        "fraud.check",
+        lambda c: c.fraud.check(
+            latitude=38.7,
+            longitude=-9.1,
+            accuracy=5,
+            speed=1.5,
+            course=270,
+            emulator=False,
+            rooted=False,
+            webdriver=True,
+            recorded_at="2026-12-20T10:00:00Z",
+        ),
+        "POST",
+        "/fraud/check",
+        {"fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False}, "country": None},
+        {"fraud": {"passed": False, "score": 40, "level": "medium", "wouldBlock": False}, "country": None},
+        {
+            "latitude": 38.7,
+            "longitude": -9.1,
+            "accuracy": 5,
+            "speed": 1.5,
+            "course": 270,
+            "emulator": False,
+            "rooted": False,
+            "webdriver": True,
+            "recordedAt": "2026-12-20T10:00:00Z",
+        },
+        None,
+    ),
+    (
+        "fraud.get_user",
+        lambda c: c.fraud.get_user("u1"),
+        "GET",
+        "/fraud/users/u1",
+        {"userId": "u1", "fraud": {"passed": True, "score": 0, "level": "low"}, "signals": [{"id": "s1"}]},
+        {"userId": "u1", "fraud": {"passed": True, "score": 0, "level": "low"}, "signals": [{"id": "s1"}]},
+        None,
+        None,
+    ),
+    (
+        "fraud.list_signals",
+        lambda c: c.fraud.list_signals(
+            user_id="u1", code="fraud_emulator", since="2026-12-01T00:00:00Z", before="s9", limit=10
+        ),
+        "GET",
+        "/fraud/signals",
+        {"signals": [{"id": "s1", "code": "fraud_emulator", "weight": 40, "data": {}}]},
+        [{"id": "s1", "code": "fraud_emulator", "weight": 40, "data": {}}],
+        None,
+        {
+            "userId": "u1",
+            "code": "fraud_emulator",
+            "since": "2026-12-01T00:00:00Z",
+            "before": "s9",
+            "limit": "10",
+        },
+    ),
+    ("fraud.list_signals empty", lambda c: c.fraud.list_signals(), "GET", "/fraud/signals", {}, [], None, {}),
 ]
 
 
@@ -431,3 +490,47 @@ def test_import_csv_sends_text_csv(client: MapSocket, mock: respx.MockRouter) ->
     request = route.calls.last.request
     assert request.headers["content-type"] == "text/csv"
     assert request.content == csv.encode()
+
+
+def test_track_sends_device_signals(client: MapSocket, mock: respx.MockRouter) -> None:
+    fraud = {"passed": True, "score": 30, "level": "medium", "signals": [{"code": "fraud_new", "weight": 30}]}
+    route = mock.post("/track").respond(
+        200, json={"user": {"userId": "u1", "fraud": fraud}, "events": [{"type": "user.failed_fraud_check"}]}
+    )
+    result = client.track(
+        user_id="u1", latitude=1, longitude=2, speed=0, course=0, emulator=True, rooted=True, webdriver=False
+    )
+    assert json.loads(route.calls.last.request.content) == {
+        "userId": "u1",
+        "latitude": 1,
+        "longitude": 2,
+        "speed": 0,
+        "course": 0,
+        "emulator": True,
+        "rooted": True,
+        "webdriver": False,
+    }
+    assert result["user"]["fraud"]["score"] == 30
+    assert FraudLevel.parse(result["user"]["fraud"]["level"]) is FraudLevel.MEDIUM
+    assert FraudSignalCode.parse(result["user"]["fraud"]["signals"][0]["code"]) == "fraud_new"
+    assert EventType.parse(result["events"][0]["type"]) is EventType.FAILED_FRAUD_CHECK
+    assert EventType.parse("user.blocked") is EventType.BLOCKED
+
+
+def test_fraud_get_user_escapes_and_defaults_signals(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.get(url__regex=r".*/fraud/users/a%2Fb%20c$").respond(
+        200, json={"userId": "a/b c", "fraud": {}}
+    )
+    assert client.fraud.get_user("a/b c") == {"userId": "a/b c", "fraud": {}, "signals": []}
+    assert route.called
+
+
+@pytest.mark.parametrize("user_id", [".", ".."])
+def test_dot_segments_are_refused(client: MapSocket, mock: respx.MockRouter, user_id: str) -> None:
+    route = mock.route().respond(200, json={})
+    with pytest.raises(MapSocketError) as info:
+        client.fraud.get_user(user_id)
+    assert info.value.code == "invalid_request"
+    with pytest.raises(MapSocketError):
+        client.users.delete(user_id)
+    assert not route.called
