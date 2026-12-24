@@ -22,13 +22,17 @@ __all__ = [
     "ElevationResult",
     "EventType",
     "EventVerification",
+    "FraudAttestResult",
     "FraudBlockItem",
     "FraudBlockResult",
+    "FraudChallenge",
     "FraudCheck",
     "FraudCheckResult",
+    "FraudDevice",
     "FraudInfo",
     "FraudLevel",
     "FraudNetwork",
+    "FraudPlatform",
     "FraudSignal",
     "FraudSignalCode",
     "FraudSignalRecord",
@@ -66,6 +70,8 @@ GeofenceType = Literal["circle", "polygon", "isochrone"]
 TripStatus = Literal["started", "approaching", "arrived", "completed", "canceled", "expired"]
 EventVerification = Literal["unverified", "accepted", "rejected"]
 DeviceType = Literal["iOS", "Android", "Web", "Other"]
+FraudPlatform = Literal["android", "ios"]
+"""The platform a device attests on (``fraud.challenge``, ``fraud.attest``, ``FraudDevice["platform"]``)."""
 
 
 class EventType(str, enum.Enum):
@@ -153,6 +159,10 @@ class FraudSignalCode(str, enum.Enum):
     IP_PROXY = "fraud_ip_proxy"
     IP_COUNTRY_MISMATCH = "fraud_ip_country_mismatch"
     IP_FAR = "fraud_ip_far"
+    INTEGRITY_FAILED = "fraud_integrity_failed"
+    ATTESTATION_FAILED = "fraud_attestation_failed"
+    NO_ATTESTATION = "fraud_no_attestation"
+    TIMEZONE_MISMATCH = "fraud_timezone_mismatch"
 
     def __str__(self) -> str:
         return self.value
@@ -314,6 +324,20 @@ class FraudNetwork(TypedDict, total=False):
     """Network kinds the IP falls in, e.g. ``tor`` or ``datacenter``."""
 
 
+class FraudDevice(TypedDict, total=False):
+    """The device's stored attestation verdict (Play Integrity on Android, App Attest on iOS). ``None`` in its place
+    when the device has none (attestation is off for the project, or the device never attested)."""
+
+    platform: str
+    """``android`` or ``ios``."""
+    verdict: str
+    """``passed``, ``failed`` or ``unknown`` (or a newer value)."""
+    attestedAt: str
+    """When the verdict was given."""
+    expiresAt: Optional[str]
+    """When the verdict stops counting (the project's reuse window), or ``None`` for ``unknown``."""
+
+
 class FraudInfo(TypedDict, total=False):
     """A user's fraud state as of their last fix."""
 
@@ -336,6 +360,8 @@ class FraudInfo(TypedDict, total=False):
     """What fired on the last fix."""
     network: Optional[FraudNetwork]
     """What the network signals learned about the last fix's IP, or ``None``."""
+    device: Optional[FraudDevice]
+    """The last fix's device and its attestation verdict, or ``None``."""
     lastMockedAt: Optional[str]
     lastJumpedAt: Optional[str]
     lastInaccurateAt: Optional[str]
@@ -528,11 +554,31 @@ class FraudCheck(TypedDict, total=False):
     """A fraud rule would block the user with this fix."""
     network: Optional[FraudNetwork]
     """What the network signals learned about the IP, or ``None``."""
+    device: Optional[FraudDevice]
+    """The device's attestation verdict, or ``None``."""
 
 
 class FraudCheckResult(TypedDict, total=False):
     fraud: FraudCheck
     country: Optional[RegionRef]
+
+
+class FraudChallenge(TypedDict, total=False):
+    """A single-use nonce for one attestation, bound to the project, user, device and platform."""
+
+    nonce: str
+    """43 URL-safe base64 characters. Android: the Play Integrity request's nonce. iOS: the client data."""
+    expiresAt: str
+    """Five minutes after it was issued."""
+
+
+class FraudAttestResult(TypedDict, total=False):
+    """The verdict for the device. Only ``passed`` and ``failed`` are stored."""
+
+    verdict: str
+    """``passed``, ``failed`` or ``unknown`` (or a newer value)."""
+    expiresAt: Optional[str]
+    """When the verdict stops counting, or ``None`` for ``unknown``."""
 
 
 class FraudUserResult(TypedDict, total=False):

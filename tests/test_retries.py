@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List, Union
 
 import httpx
 import pytest
 import respx
 
-from mapsocket import MapSocket, MapSocketError
+from mapsocket import AsyncMapSocket, MapSocket, MapSocketError
 from mapsocket._core import INITIAL_BACKOFF, MAX_BACKOFF
 
 from .conftest import KEY
@@ -140,3 +140,76 @@ def test_retry_after_http_date(client: MapSocket, mock: respx.MockRouter, sleeps
     )
     client.users.list()
     assert len(sleeps) == 1 and sleeps[0] <= 0.25  # a date in the past: retry right away
+
+
+ATTEST: Dict[str, Any] = {
+    "platform": "android",
+    "user_id": "u1",
+    "device_id": "d1",
+    "nonce": "n",
+    "token": "t",
+}
+INVALID_NONCE = {"error": {"code": "invalid_nonce", "message": "nonce used"}}
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}}),
+        httpx.ReadTimeout("slow"),
+    ],
+    ids=["503", "timeout"],
+)
+def test_attest_is_not_retried_after_an_error_that_may_have_reached_the_api(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float], first: Union[httpx.Response, Exception]
+) -> None:
+    route = mock.post("/fraud/attest").mock(side_effect=[first, httpx.Response(400, json=INVALID_NONCE)])
+    with pytest.raises(MapSocketError) as info:
+        client.fraud.attest(**ATTEST)
+    assert info.value.code != "invalid_nonce"
+    assert info.value.status in (503, 0)
+    assert route.call_count == 1
+    assert sleeps == []
+
+
+def test_attest_is_retried_after_429_rate_limited(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    route = mock.post("/fraud/attest").mock(
+        side_effect=[
+            httpx.Response(429, json=RATE_LIMITED, headers={"Retry-After": "1"}),
+            httpx.Response(200, json={"verdict": "passed", "expiresAt": None}),
+        ]
+    )
+    assert client.fraud.attest(**ATTEST)["verdict"] == "passed"
+    assert route.call_count == 2
+    assert len(sleeps) == 1
+
+
+def test_challenge_keeps_the_usual_retries(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    route = mock.post("/fraud/challenge").mock(
+        side_effect=[
+            httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}}),
+            httpx.Response(200, json={"nonce": "n", "expiresAt": "2026-12-25T10:05:00Z"}),
+        ]
+    )
+    assert client.fraud.challenge(platform="android", user_id="u1", device_id="d1")["nonce"] == "n"
+    assert route.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_async_attest_is_not_retried_after_503(
+    aclient: AsyncMapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    route = mock.post("/fraud/attest").mock(
+        side_effect=[
+            httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}}),
+            httpx.Response(400, json=INVALID_NONCE),
+        ]
+    )
+    with pytest.raises(MapSocketError) as info:
+        await aclient.fraud.attest(**ATTEST)
+    assert info.value.status == 503
+    assert route.call_count == 1

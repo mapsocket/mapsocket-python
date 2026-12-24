@@ -137,6 +137,7 @@ class MapSocket:
         rooted: Union[bool, NotGiven] = NOT_GIVEN,
         webdriver: Union[bool, NotGiven] = NOT_GIVEN,
         ip: Union[str, NotGiven] = NOT_GIVEN,
+        time_zone: Union[str, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
@@ -146,7 +147,9 @@ class MapSocket:
         ``speed`` (m/s), ``course`` (degrees), ``emulator``, ``rooted`` and ``webdriver`` are what the device reports;
         they only add to the user's fraud score. ``ip`` is the end user's IP address for the network signals (Tor,
         datacenter, IP country); send it with a secret key from your server. MapSocket keeps only facts derived from
-        it, never the address.
+        it, never the address. ``time_zone`` is the device's IANA time zone (e.g. ``Europe/Lisbon``, at most 64
+        characters) for the time-zone signal. A name the API doesn't know is ignored (no signal); one over 64
+        characters is refused (400 ``invalid_input``).
         """
         body = fix_body(
             user_id=user_id,
@@ -169,6 +172,7 @@ class MapSocket:
             rooted=rooted,
             webdriver=webdriver,
             ip=ip,
+            time_zone=time_zone,
             beacons=beacons,
             recorded_at=recorded_at,
             updated_at=updated_at,
@@ -279,6 +283,7 @@ class AsyncMapSocket:
         rooted: Union[bool, NotGiven] = NOT_GIVEN,
         webdriver: Union[bool, NotGiven] = NOT_GIVEN,
         ip: Union[str, NotGiven] = NOT_GIVEN,
+        time_zone: Union[str, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
@@ -304,6 +309,7 @@ class AsyncMapSocket:
             rooted=rooted,
             webdriver=webdriver,
             ip=ip,
+            time_zone=time_zone,
             beacons=beacons,
             recorded_at=recorded_at,
             updated_at=updated_at,
