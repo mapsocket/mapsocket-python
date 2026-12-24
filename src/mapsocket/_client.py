@@ -5,7 +5,7 @@ from typing import Any, List, Literal, Mapping, Optional, Sequence, Type, Union,
 
 import httpx
 
-from ._core import NOT_GIVEN, DateLike, NotGiven, Request, compact, lat_lng, make_config, query
+from ._core import NOT_GIVEN, DateLike, NotGiven, Request, fix_body, lat_lng, make_config, query
 from ._errors import MapSocketError
 from ._transport import AsyncTransport, SyncTransport
 from .resources import (
@@ -29,49 +29,6 @@ from .types import BeaconSighting, ContextResult, DeviceType, ElevationResult, L
 __all__ = ["AsyncMapSocket", "MapSocket"]
 
 MAX_ELEVATION_POINTS = 100
-
-
-def _track(
-    user_id: str,
-    latitude: float,
-    longitude: float,
-    accuracy: Union[float, NotGiven],
-    device_id: Union[str, NotGiven],
-    stopped: Union[bool, NotGiven],
-    foreground: Union[bool, NotGiven],
-    description: Union[str, NotGiven],
-    metadata: Union[Mapping[str, Any], NotGiven],
-    device_type: Union[DeviceType, NotGiven],
-    device_os: Union[str, NotGiven],
-    device_make: Union[str, NotGiven],
-    device_model: Union[str, NotGiven],
-    mocked: Union[bool, NotGiven],
-    beacons: Union[Sequence[BeaconSighting], NotGiven],
-    recorded_at: Union[DateLike, NotGiven],
-    updated_at: Union[DateLike, NotGiven],
-) -> Request:
-    body = compact(
-        {
-            "userId": user_id,
-            "latitude": latitude,
-            "longitude": longitude,
-            "accuracy": accuracy,
-            "deviceId": device_id,
-            "stopped": stopped,
-            "foreground": foreground,
-            "description": description,
-            "metadata": dict(metadata) if isinstance(metadata, Mapping) else metadata,
-            "deviceType": device_type,
-            "deviceOS": device_os,
-            "deviceMake": device_make,
-            "deviceModel": device_model,
-            "mocked": mocked,
-            "beacons": [dict(b) for b in beacons] if not isinstance(beacons, NotGiven) else beacons,
-            "recordedAt": recorded_at,
-            "updatedAt": updated_at,
-        }
-    )
-    return Request("POST", "/track", json=body)
 
 
 def _context(latitude: float, longitude: float) -> Request:
@@ -174,31 +131,45 @@ class MapSocket:
         device_make: Union[str, NotGiven] = NOT_GIVEN,
         device_model: Union[str, NotGiven] = NOT_GIVEN,
         mocked: Union[bool, NotGiven] = NOT_GIVEN,
+        speed: Union[float, NotGiven] = NOT_GIVEN,
+        course: Union[float, NotGiven] = NOT_GIVEN,
+        emulator: Union[bool, NotGiven] = NOT_GIVEN,
+        rooted: Union[bool, NotGiven] = NOT_GIVEN,
+        webdriver: Union[bool, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
     ) -> TrackResult:
-        """``POST /v1/track``: record a location; returns the user, any events it fired, and where they are."""
-        req = _track(
-            user_id,
-            latitude,
-            longitude,
-            accuracy,
-            device_id,
-            stopped,
-            foreground,
-            description,
-            metadata,
-            device_type,
-            device_os,
-            device_make,
-            device_model,
-            mocked,
-            beacons,
-            recorded_at,
-            updated_at,
+        """``POST /v1/track``: record a location; returns the user, any events it fired, and where they are.
+
+        ``speed`` (m/s), ``course`` (degrees), ``emulator``, ``rooted`` and ``webdriver`` are what the device reports;
+        they only add to the user's fraud score.
+        """
+        body = fix_body(
+            user_id=user_id,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy=accuracy,
+            device_id=device_id,
+            stopped=stopped,
+            foreground=foreground,
+            description=description,
+            metadata=metadata,
+            device_type=device_type,
+            device_os=device_os,
+            device_make=device_make,
+            device_model=device_model,
+            mocked=mocked,
+            speed=speed,
+            course=course,
+            emulator=emulator,
+            rooted=rooted,
+            webdriver=webdriver,
+            beacons=beacons,
+            recorded_at=recorded_at,
+            updated_at=updated_at,
         )
-        return cast(TrackResult, self._transport.send(req))
+        return cast(TrackResult, self._transport.send(Request("POST", "/track", json=body)))
 
     def context(self, latitude: float, longitude: float) -> ContextResult:
         """``GET /v1/context``: geofences, place, country and state at a point. Records nothing."""
@@ -298,30 +269,40 @@ class AsyncMapSocket:
         device_make: Union[str, NotGiven] = NOT_GIVEN,
         device_model: Union[str, NotGiven] = NOT_GIVEN,
         mocked: Union[bool, NotGiven] = NOT_GIVEN,
+        speed: Union[float, NotGiven] = NOT_GIVEN,
+        course: Union[float, NotGiven] = NOT_GIVEN,
+        emulator: Union[bool, NotGiven] = NOT_GIVEN,
+        rooted: Union[bool, NotGiven] = NOT_GIVEN,
+        webdriver: Union[bool, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
     ) -> TrackResult:
-        req = _track(
-            user_id,
-            latitude,
-            longitude,
-            accuracy,
-            device_id,
-            stopped,
-            foreground,
-            description,
-            metadata,
-            device_type,
-            device_os,
-            device_make,
-            device_model,
-            mocked,
-            beacons,
-            recorded_at,
-            updated_at,
+        body = fix_body(
+            user_id=user_id,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy=accuracy,
+            device_id=device_id,
+            stopped=stopped,
+            foreground=foreground,
+            description=description,
+            metadata=metadata,
+            device_type=device_type,
+            device_os=device_os,
+            device_make=device_make,
+            device_model=device_model,
+            mocked=mocked,
+            speed=speed,
+            course=course,
+            emulator=emulator,
+            rooted=rooted,
+            webdriver=webdriver,
+            beacons=beacons,
+            recorded_at=recorded_at,
+            updated_at=updated_at,
         )
-        return cast(TrackResult, await self._transport.send(req))
+        return cast(TrackResult, await self._transport.send(Request("POST", "/track", json=body)))
 
     async def context(self, latitude: float, longitude: float) -> ContextResult:
         return cast(ContextResult, await self._transport.send(_context(latitude, longitude)))

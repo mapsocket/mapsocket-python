@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `fraud.check()` (`POST /v1/fraud/check`, paid plans): score a fix the way `track` would, without storing it.
+  Takes the same arguments as `track()` with `user_id` optional; returns `{"fraud": {...}, "country": ...}` with the
+  score, level, signals, `wouldSuppressEvents` and `wouldBlock`.
+- `fraud.get_user(user_id)` (`GET /v1/fraud/users/{userId}`): a user's fraud state and latest signals.
+- `fraud.list_signals(user_id=, code=, since=, before=, limit=)` (`GET /v1/fraud/signals`): signal history,
+  newest first.
+- `track()` arguments `speed` (m/s), `course` (degrees), `emulator`, `rooted` and `webdriver`.
+- `FraudInfo` gains `score`, `level`, `signals` and `blockDescription`. New types `FraudSignal`,
+  `FraudSignalRecord`, `FraudCheck`, `FraudCheckResult` and `FraudUserResult`, and `FraudLevel` and
+  `FraudSignalCode` enums that tolerate unknown values (`parse`).
+- `EventType.FAILED_FRAUD_CHECK` (`user.failed_fraud_check`) and `EventType.BLOCKED` (`user.blocked`).
+
+### Fixed
+
+- A path segment of `.` or `..` (a geofence tag, a user id...) is refused with `invalid_request` before any request
+  is sent. URLs resolve these, escaped or not, so the request could reach a different endpoint.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

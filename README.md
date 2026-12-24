@@ -82,6 +82,9 @@ asyncio.run(main())
 | `client.beacons.list / create / get / upsert / delete` | `/v1/beacons`, `/v1/beacons/{tag}/{externalId}` |
 | `client.places.list / create / delete` | `/v1/places`, `/v1/places/{id}` |
 | `client.fraud.block(user_ids, duration_ms=, description=)` / `unblock(user_ids)` | `POST /v1/fraud/block`, `/v1/fraud/unblock` |
+| `client.fraud.check(latitude=, longitude=, user_id=, ...)` (the fields `track` takes; paid plans) | `POST /v1/fraud/check` |
+| `client.fraud.get_user(user_id)` | `GET /v1/fraud/users/{userId}` |
+| `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
 
 Arguments are snake_case keywords; the SDK sends the API's camelCase JSON. Responses are plain dicts with the
 API's camelCase keys, typed as `TypedDict`s (`mapsocket.types.Geofence`, `Trip`, `GeoEvent`, `TrackedUser`, ...)
@@ -227,8 +230,10 @@ async def mapsocket_webhook(
 `ENTERED_PLACE`, `EXITED_PLACE`, `ENTERED_REGION_COUNTRY`, `EXITED_REGION_COUNTRY`, `ENTERED_REGION_STATE`,
 `EXITED_REGION_STATE`, `ENTERED_BEACON`, `EXITED_BEACON`, `STARTED_TRIP`, `UPDATED_TRIP`,
 `APPROACHING_TRIP_DESTINATION`, `ARRIVED_AT_TRIP_DESTINATION`, `ARRIVED_AT_WRONG_TRIP_DESTINATION`,
-`STOPPED_TRIP`). Events carry `type` as a plain string, so new types never break parsing; compare with `==`, or
+`STOPPED_TRIP`, `FAILED_FRAUD_CHECK`, `BLOCKED`). Events carry `type` as a plain string, so new types never break parsing; compare with `==`, or
 use `EventType.parse(value)`, which returns the raw string for types the SDK doesn't know yet.
+`mapsocket.FraudLevel` and `mapsocket.FraudSignalCode` work the same way for a fraud result's `level` and signal
+codes.
 
 ## Examples
 
