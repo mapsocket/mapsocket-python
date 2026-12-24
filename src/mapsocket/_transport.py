@@ -43,7 +43,7 @@ class SyncTransport:
                 cause = None
             delay = (
                 retry_delay(attempt, error)
-                if attempt < self.config.max_retries and _should_retry(error)
+                if attempt < self.config.max_retries and _should_retry(error, req)
                 else None
             )
             if delay is None:
@@ -80,7 +80,7 @@ class AsyncTransport:
                 cause = None
             delay = (
                 retry_delay(attempt, error)
-                if attempt < self.config.max_retries and _should_retry(error)
+                if attempt < self.config.max_retries and _should_retry(error, req)
                 else None
             )
             if delay is None:

@@ -188,6 +188,9 @@ class Request:
     content_type: Optional[str] = None
     unwrap: Optional[str] = None
     """Return ``body[unwrap]`` instead of the whole body."""
+    retry_unsafe: bool = False
+    """The request isn't safe to send twice: retry it only after 429 ``rate_limited`` (the API turned it away
+    before doing anything), never after a timeout, network error or 5xx that may have reached the API."""
 
 
 @dataclass
@@ -289,7 +292,9 @@ def error_from_exception(exc: httpx.TransportError) -> MapSocketError:
     return MapSocketError(0, "network_error", f"Network error: {exc}")
 
 
-def should_retry(error: MapSocketError) -> bool:
+def should_retry(error: MapSocketError, req: Optional[Request] = None) -> bool:
+    if req is not None and req.retry_unsafe:
+        return error.status == 429 and error.code == "rate_limited"
     if error.status == 0:
         return True
     if error.status == 429:

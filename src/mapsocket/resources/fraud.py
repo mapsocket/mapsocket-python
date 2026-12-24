@@ -89,7 +89,8 @@ def _attest(
             "assertion": assertion,
         }
     )
-    return Request("POST", "/fraud/attest", json=body)
+    # The nonce is single use: a retry after an attempt that reached the API would only get invalid_nonce.
+    return Request("POST", "/fraud/attest", json=body, retry_unsafe=True)
 
 
 class Fraud(SyncResource):
@@ -206,7 +207,8 @@ class Fraud(SyncResource):
         mobile SDKs; this is for relaying it through your server.
 
         Errors: 409 ``attestation_off``, ``attestation_not_configured`` or ``attestation_key_unknown``; 400
-        ``invalid_nonce`` (the nonce is used up either way: get a new one) or ``invalid_attestation``.
+        ``invalid_nonce`` (the nonce is used up either way: get a new one) or ``invalid_attestation``. Retried only
+        after 429 ``rate_limited``, never after a timeout, network error or 5xx that may have reached the API.
         """
         req = _attest(platform, user_id, device_id, nonce, token, key_id, attestation, assertion)
         return cast(FraudAttestResult, self._t.send(req))

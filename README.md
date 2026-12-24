@@ -105,8 +105,9 @@ first time, then `assertion=`) with it, and send that back. The verdict is store
 `fraud["device"]` (`{"platform", "verdict", "attestedAt", "expiresAt"}`, or `None`), and a failed verdict raises
 `fraud_integrity_failed` or `fraud_attestation_failed`. Both need a paid plan and attestation turned on and set up in
 the project's fraud settings, else 402 `plan_limit`, 409 `attestation_off` or `attestation_not_configured`. A nonce
-is single use and lasts 5 minutes: `attest()` answers 400 `invalid_nonce` for a used or expired one (including when a
-retry follows an attempt that got through), and the fix is a new `challenge()`. Other errors: 400
+is single use and lasts 5 minutes: `attest()` answers 400 `invalid_nonce` for a used or expired one, and the fix is a
+new `challenge()`. For that reason `attest()` isn't retried after an error that may have reached the API (a timeout,
+network error or 5xx), only after 429 `rate_limited`. Other errors: 400
 `invalid_attestation`, 409 `attestation_key_unknown` and 429 `rate_limited` (10 challenges a minute per device).
 
 Arguments are snake_case keywords; the SDK sends the API's camelCase JSON. Responses are plain dicts with the
@@ -160,7 +161,8 @@ The SDK retries up to 3 times, with exponential backoff and jitter, on:
 - `502`, `503`, `504`,
 - network errors and timeouts.
 
-It never retries other 4xx responses or `monthly_quota_exceeded`. A `Retry-After` over 60 seconds is not waited
+It never retries other 4xx responses or `monthly_quota_exceeded`. `fraud.attest()` isn't safe to send twice (its
+nonce is single use), so it's retried only after `429 rate_limited`. A `Retry-After` over 60 seconds is not waited
 out; the error is raised with `retry_after` set so you can schedule the retry yourself.
 
 ```python
