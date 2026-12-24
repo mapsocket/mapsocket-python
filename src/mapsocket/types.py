@@ -146,6 +146,12 @@ class FraudSignalCode(str, enum.Enum):
     EMULATOR = "fraud_emulator"
     ROOTED = "fraud_rooted"
     AUTOMATION = "fraud_automation"
+    IP_TOR = "fraud_ip_tor"
+    IP_DATACENTER = "fraud_ip_datacenter"
+    IP_VPN = "fraud_ip_vpn"
+    IP_PROXY = "fraud_ip_proxy"
+    IP_COUNTRY_MISMATCH = "fraud_ip_country_mismatch"
+    IP_FAR = "fraud_ip_far"
 
     def __str__(self) -> str:
         return self.value

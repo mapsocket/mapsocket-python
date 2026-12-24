@@ -403,6 +403,7 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
             emulator=False,
             rooted=False,
             webdriver=True,
+            ip="203.0.113.7",
             recorded_at="2026-12-20T10:00:00Z",
         ),
         "POST",
@@ -418,6 +419,7 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
             "emulator": False,
             "rooted": False,
             "webdriver": True,
+            "ip": "203.0.113.7",
             "recordedAt": "2026-12-20T10:00:00Z",
         },
         None,
@@ -515,6 +517,7 @@ def test_track_sends_device_signals(client: MapSocket, mock: respx.MockRouter) -
     assert FraudSignalCode.parse(result["user"]["fraud"]["signals"][0]["code"]) == "fraud_new"
     assert EventType.parse(result["events"][0]["type"]) is EventType.FAILED_FRAUD_CHECK
     assert EventType.parse("user.blocked") is EventType.BLOCKED
+    assert FraudSignalCode.parse("fraud_ip_tor") is FraudSignalCode.IP_TOR
 
 
 def test_fraud_get_user_escapes_and_defaults_signals(client: MapSocket, mock: respx.MockRouter) -> None:
