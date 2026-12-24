@@ -136,6 +136,7 @@ class MapSocket:
         emulator: Union[bool, NotGiven] = NOT_GIVEN,
         rooted: Union[bool, NotGiven] = NOT_GIVEN,
         webdriver: Union[bool, NotGiven] = NOT_GIVEN,
+        ip: Union[str, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
@@ -143,7 +144,9 @@ class MapSocket:
         """``POST /v1/track``: record a location; returns the user, any events it fired, and where they are.
 
         ``speed`` (m/s), ``course`` (degrees), ``emulator``, ``rooted`` and ``webdriver`` are what the device reports;
-        they only add to the user's fraud score.
+        they only add to the user's fraud score. ``ip`` is the end user's IP address for the network signals (Tor,
+        datacenter, IP country); send it with a secret key from your server. MapSocket keeps only facts derived from
+        it, never the address.
         """
         body = fix_body(
             user_id=user_id,
@@ -165,6 +168,7 @@ class MapSocket:
             emulator=emulator,
             rooted=rooted,
             webdriver=webdriver,
+            ip=ip,
             beacons=beacons,
             recorded_at=recorded_at,
             updated_at=updated_at,
@@ -274,6 +278,7 @@ class AsyncMapSocket:
         emulator: Union[bool, NotGiven] = NOT_GIVEN,
         rooted: Union[bool, NotGiven] = NOT_GIVEN,
         webdriver: Union[bool, NotGiven] = NOT_GIVEN,
+        ip: Union[str, NotGiven] = NOT_GIVEN,
         beacons: Union[Sequence[BeaconSighting], NotGiven] = NOT_GIVEN,
         recorded_at: Union[DateLike, NotGiven] = NOT_GIVEN,
         updated_at: Union[DateLike, NotGiven] = NOT_GIVEN,
@@ -298,6 +303,7 @@ class AsyncMapSocket:
             emulator=emulator,
             rooted=rooted,
             webdriver=webdriver,
+            ip=ip,
             beacons=beacons,
             recorded_at=recorded_at,
             updated_at=updated_at,
