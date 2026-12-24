@@ -95,7 +95,8 @@ the project turns on network signals in its fraud settings. MapSocket keeps only
 
 Pass the device's IANA time zone as `time_zone=` (e.g. `"Europe/Lisbon"`, at most 64 characters) to `track()` and
 `fraud.check()` for the time-zone signal (`fraud_timezone_mismatch`, arriving with an API update), which compares it
-with the zone at the coordinate. The API refuses an unknown name with 400 `invalid_input`.
+with the zone at the coordinate. A name the API doesn't know is ignored (no signal); one over 64 characters is
+refused with 400 `invalid_input`.
 
 Device attestation (Play Integrity on Android, App Attest on iOS) normally runs inside the MapSocket mobile SDKs.
 `fraud.challenge()` and `fraud.attest()` are for relaying it through your server for your own app: get a nonce, have

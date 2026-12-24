@@ -148,7 +148,8 @@ class MapSocket:
         they only add to the user's fraud score. ``ip`` is the end user's IP address for the network signals (Tor,
         datacenter, IP country); send it with a secret key from your server. MapSocket keeps only facts derived from
         it, never the address. ``time_zone`` is the device's IANA time zone (e.g. ``Europe/Lisbon``, at most 64
-        characters) for the time-zone signal; the API refuses an unknown name (400 ``invalid_input``).
+        characters) for the time-zone signal. A name the API doesn't know is ignored (no signal); one over 64
+        characters is refused (400 ``invalid_input``).
         """
         body = fix_body(
             user_id=user_id,
