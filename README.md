@@ -85,8 +85,9 @@ asyncio.run(main())
 | `client.fraud.check(latitude=, longitude=, user_id=, ...)` (the fields `track` takes; paid plans) | `POST /v1/fraud/check` |
 
 Pass the end user's IP as `ip=` to `track()` and `fraud.check()` so the network signals (Tor, datacenter, IP country)
-run on their address rather than your server's. Without it, those signals are skipped. MapSocket keeps only facts
-derived from the IP, never the address.
+run on their address rather than your server's. Without it, those signals are skipped. They run on paid plans once
+the project turns on network signals in its fraud settings. MapSocket keeps only facts derived from the IP
+(returned as `fraud["network"]`), never the address.
 | `client.fraud.get_user(user_id)` | `GET /v1/fraud/users/{userId}` |
 | `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
 
