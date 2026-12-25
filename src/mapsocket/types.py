@@ -8,13 +8,15 @@ declared optional (``total=False``) because the API may add fields and omit ones
 from __future__ import annotations
 
 import enum
-from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, TypedDict, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypedDict, Union, cast
 
 __all__ = [
+    "ApiErrorBody",
     "BBox",
     "Beacon",
     "BeaconRef",
     "BeaconSighting",
+    "BlockEventData",
     "Chain",
     "CheckPoint",
     "ContextResult",
@@ -26,11 +28,15 @@ __all__ = [
     "DatasetImportMode",
     "DatasetImportResult",
     "DatasetImportStatus",
+    "DerivedPoints",
     "DeviceType",
     "ElevationPoint",
+    "ElevationProfile",
+    "ElevationProfilePoint",
     "ElevationResult",
     "EventType",
     "EventVerification",
+    "FailedIsochrone",
     "Feature",
     "FeatureCollection",
     "FeatureGeometry",
@@ -53,19 +59,34 @@ __all__ = [
     "FraudSignalRecord",
     "FraudUnblockResult",
     "FraudUserResult",
+    "GcpResidual",
     "GeoEvent",
     "Geofence",
     "GeofenceCheckResult",
     "GeofenceRef",
     "GeofenceType",
     "Geometry",
+    "GeorefFit",
+    "GeorefGcp",
+    "GeorefMap",
+    "GeorefResampling",
+    "GeorefStatus",
+    "GeorefTransform",
+    "HostedLayerInput",
     "ImportResult",
     "LatLng",
     "Place",
     "PlaceRef",
     "Point",
     "PointCheckResult",
+    "RefreshIsochronesResult",
+    "RefreshStopReason",
+    "RefreshedIsochrone",
     "RegionRef",
+    "Tileset",
+    "TilesetCreateResult",
+    "TilesetLayer",
+    "TilesetStatus",
     "TrackResult",
     "TrackedUser",
     "TravelMode",
@@ -74,8 +95,13 @@ __all__ = [
     "TripEta",
     "TripResult",
     "TripStatus",
+    "TripStop",
+    "TripStopEventData",
+    "TripStopInput",
+    "TripStopStatus",
     "WebhookEvent",
     "WriteFeaturesResult",
+    "trip_stop_data",
 ]
 
 LatLng = Tuple[float, float]
@@ -114,6 +140,11 @@ class EventType(str, enum.Enum):
     APPROACHING_TRIP_DESTINATION = "user.approaching_trip_destination"
     ARRIVED_AT_TRIP_DESTINATION = "user.arrived_at_trip_destination"
     ARRIVED_AT_WRONG_TRIP_DESTINATION = "user.arrived_at_wrong_trip_destination"
+    APPROACHING_TRIP_STOP = "user.approaching_trip_stop"
+    """A trip with stops: the current stop is ``approachingThreshold`` minutes away. ``data`` is the stop
+    (:func:`trip_stop_data`)."""
+    ARRIVED_AT_TRIP_STOP = "user.arrived_at_trip_stop"
+    """A trip with stops: the user reached a stop. ``data`` is the stop (:func:`trip_stop_data`)."""
     STOPPED_TRIP = "user.stopped_trip"
     FAILED_FRAUD_CHECK = "user.failed_fraud_check"
     BLOCKED = "user.blocked"
@@ -276,6 +307,9 @@ class Geofence(TypedDict, total=False):
     currentlyOperating: bool
     disableAfter: Optional[str]
     deleteAfter: Optional[str]
+    isochroneComputedAt: Optional[str]
+    """Isochrones: when the routing engine last computed the polygon (create, upsert or ``geofences.refresh``).
+    ``None`` for circles and polygons, and for isochrones saved before this was recorded."""
     createdAt: str
     updatedAt: str
     distance: float
@@ -294,6 +328,8 @@ class GeoEvent(TypedDict, total=False):
     region: Optional[RegionRef]
     beacon: Optional[BeaconRef]
     trip: Optional[Dict[str, Any]]
+    """Trip events: the trip's ``id``, ``externalId``, ``status``, ``mode``, destination, ``eta`` and ``metadata``;
+    for a trip with stops also ``currentStopIndex`` and ``stopCount``."""
     location: Optional[Point]
     accuracy: Optional[float]
     confidence: Optional[int]
@@ -305,7 +341,10 @@ class GeoEvent(TypedDict, total=False):
     actualCreatedAt: str
     data: Optional[Dict[str, Any]]
     """Extra facts for some types. ``user.blocked`` and ``user.unblocked``: ``source`` (``rule``, ``api``,
-    ``dashboard`` or ``expired``), ``blockedUntil``, and ``rule`` (1-based) for rule blocks. ``None`` otherwise."""
+    ``dashboard`` or ``expired``), ``blockedUntil``, and ``rule`` (1-based) for rule blocks
+    (:class:`BlockEventData`). ``user.approaching_trip_stop``, ``user.arrived_at_trip_stop`` and the
+    ``user.updated_trip`` of a skipped stop: ``stopIndex``, ``stopCount`` and ``stop`` (:class:`TripStopEventData`,
+    :func:`trip_stop_data`). ``None`` otherwise."""
 
 
 class FraudSignal(TypedDict, total=False):
@@ -454,6 +493,63 @@ class Trip(TypedDict, total=False):
     endedAt: Optional[str]
     createdAt: str
     updatedAt: str
+    stops: List[TripStop]
+    """A trip started with ``stops`` only (a single-destination trip has neither this nor ``currentStopIndex``). In
+    order; the last stop is the destination, so ``destination*``, ``status``, ``eta`` and ``delay`` are about it."""
+    currentStopIndex: Optional[int]
+    """The first stop still pending or approaching; ``None`` once every stop is reached or skipped."""
+
+
+TripStopStatus = Literal["pending", "approaching", "arrived", "skipped"]
+
+
+class TripStop(TypedDict, total=False):
+    """One of a trip's stops."""
+
+    index: int
+    externalId: Optional[str]
+    geofenceTag: Optional[str]
+    """A geofence stop's geofence; ``None`` (with ``geofenceExternalId``) for a point stop."""
+    geofenceExternalId: Optional[str]
+    location: Point
+    """A circle geofence's center, a point on another geofence, or the point given."""
+    radius: Optional[float]
+    """Point stops: meters from ``location`` that count as there. ``None`` for geofence stops."""
+    metadata: Dict[str, Any]
+    """Left out for publishable keys."""
+    status: TripStopStatus
+    approachingAt: Optional[str]
+    arrivedAt: Optional[str]
+    skippedAt: Optional[str]
+    eta: Optional[TripEta]
+    """The current stop only: minutes and meters from the user's last location."""
+
+
+class TripStopEventData(TypedDict, total=False):
+    """``data`` of ``user.approaching_trip_stop``, ``user.arrived_at_trip_stop`` and the ``user.updated_trip`` of a
+    skipped stop."""
+
+    stopIndex: int
+    stopCount: int
+    stop: TripStop
+
+
+class BlockEventData(TypedDict, total=False):
+    """``data`` of ``user.blocked`` and ``user.unblocked``."""
+
+    source: Literal["rule", "api", "dashboard", "expired"]
+    blockedUntil: Optional[str]
+    rule: int
+    """The 1-based number of the rule that blocked the user."""
+
+
+def trip_stop_data(event: Mapping[str, Any]) -> Optional[TripStopEventData]:
+    """The stop an event is about (``user.approaching_trip_stop``, ``user.arrived_at_trip_stop``, the
+    ``user.updated_trip`` of a skipped stop), or ``None`` for other events. Takes a :class:`GeoEvent`."""
+    data = event.get("data")
+    if isinstance(data, Mapping) and "stopIndex" in data and isinstance(data.get("stop"), Mapping):
+        return cast(TripStopEventData, data)
+    return None
 
 
 class Beacon(TypedDict, total=False):
@@ -763,3 +859,221 @@ class DatasetImport(TypedDict, total=False):
     result: Optional[DatasetImportResult]
     createdAt: str
     finishedAt: Optional[str]
+
+
+# ---------------------------------------------------------------- elevation profiles
+
+
+class ElevationProfilePoint(TypedDict, total=False):
+    latitude: float
+    longitude: float
+    distance: float
+    """Meters from the start of the line, along it."""
+    elevation: Optional[float]
+    """``None`` where there is no elevation data."""
+
+
+class ElevationProfile(TypedDict, total=False):
+    """``elevation_profile()``: samples along a line and their totals. Distances and ``length`` are always meters;
+    ``units`` is the unit of the elevations, ``minElevation``, ``maxElevation``, ``ascent`` and ``descent``."""
+
+    units: Literal["m", "ft"]
+    length: float
+    """The line's length in meters (great-circle)."""
+    minElevation: Optional[float]
+    """``None`` (as are the other totals) when no sample has data."""
+    maxElevation: Optional[float]
+    ascent: Optional[float]
+    """Total climb, counting rises of 2 m or more between samples."""
+    descent: Optional[float]
+    elevations: List[ElevationProfilePoint]
+
+
+# ---------------------------------------------------------------- isochrone refreshes
+
+RefreshStopReason = Literal["rate_limited", "routing_unavailable", "time_limit"]
+
+
+class ApiErrorBody(TypedDict, total=False):
+    """An error as the API reports it inside a successful response."""
+
+    code: str
+    message: str
+
+
+class RefreshedIsochrone(TypedDict, total=False):
+    id: str
+    tag: str
+    externalId: str
+    isochroneComputedAt: Optional[str]
+
+
+class FailedIsochrone(TypedDict, total=False):
+    id: str
+    tag: str
+    externalId: str
+    error: ApiErrorBody
+    """Why it failed (e.g. ``routing_unavailable``); it keeps its old polygon."""
+
+
+class RefreshIsochronesResult(TypedDict, total=False):
+    refreshed: List[RefreshedIsochrone]
+    failed: List[FailedIsochrone]
+    next: Optional[str]
+    """Pass as ``after`` for the next page; ``None`` when there's nothing after this page."""
+    stopped: Optional[RefreshStopReason]
+    """Why the call stopped early: ``rate_limited`` (the key's rate limit or the project's 1,000 an hour),
+    ``routing_unavailable`` (3 failures in a row) or ``time_limit`` (20 seconds). ``None`` if it didn't."""
+
+
+# ---------------------------------------------------------------- trips with stops
+
+
+class TripStopInput(TypedDict, total=False):
+    """A stop for ``trips.create(stops=...)``: a geofence (``geofenceTag`` and ``geofenceExternalId``) or a point
+    (``location``, a GeoJSON Point or a ``(latitude, longitude)`` pair, and ``radius`` in meters, 1-10,000, default
+    100). ``externalId`` (yours) and ``metadata`` (up to 32 keys) are optional."""
+
+    externalId: str
+    geofenceTag: str
+    geofenceExternalId: str
+    location: Union[Point, LatLng, Mapping[str, Any]]
+    radius: float
+    metadata: Mapping[str, Any]
+
+
+# ---------------------------------------------------------------- tilesets
+
+DerivedPoints = Literal["centroid", "point_on_surface"]
+TilesetStatus = Literal["draft", "provisioning", "building", "live", "paused", "failed"]
+
+
+class _HostedLayerInputBase(TypedDict):
+    dataset: str
+
+
+class HostedLayerInput(_HostedLayerInputBase, total=False):
+    """A tileset layer: one of the project's hosted datasets.
+
+    ``properties`` left out: the dataset's columns now, plus ``external_id``; ``[]``: none (features keep their ids).
+    ``derivedPoints`` (polygon datasets) add ``{dataset}_centroids`` and ``{dataset}_labels`` point layers.
+    """
+
+    properties: Sequence[str]
+    minZoom: int
+    maxZoom: int
+    simplifyTolerance: float
+    derivedPoints: Sequence[DerivedPoints]
+
+
+class TilesetLayer(TypedDict, total=False):
+    dataset: str
+    properties: List[str]
+    allProperties: bool
+    """Made with every column (``properties`` left out); ``properties`` is the list that gave then."""
+    minZoom: Optional[int]
+    maxZoom: Optional[int]
+    simplifyTolerance: Optional[float]
+    derivedPoints: List[DerivedPoints]
+
+
+class Tileset(TypedDict, total=False):
+    """A tileset over hosted datasets: vector tiles made on demand, following every write."""
+
+    id: str
+    name: str
+    minZoom: int
+    maxZoom: int
+    layers: List[TilesetLayer]
+    layerNames: List[str]
+    """The layers its tiles carry, derived point layers included: a style's ``source-layer``."""
+    attribution: Optional[str]
+    description: Optional[str]
+    status: TilesetStatus
+    """``live`` once its worker is up; until then tiles answer 503."""
+    statusMessage: Optional[str]
+    tileJsonUrl: str
+    """Give a map this with a publishable key (``?key=pk_live_…``)."""
+    tileUrl: str
+    eventsUrl: str
+    lastUpdateAt: Optional[str]
+    createdAt: str
+
+
+class TilesetCreateResult(TypedDict, total=False):
+    tileset: Tileset
+    deployError: ApiErrorBody
+    """Present when the tileset was made but its worker couldn't start: ``tilesets.deploy`` tries again."""
+
+
+# ---------------------------------------------------------------- georeferenced maps
+
+GeorefStatus = Literal["draft", "processing", "ready", "failed"]
+GeorefTransform = Literal["polynomial1", "polynomial2", "tps"]
+GeorefResampling = Literal["near", "bilinear", "cubic", "lanczos"]
+
+
+class _GeorefGcpBase(TypedDict):
+    id: str
+    pixel: Sequence[float]
+    """``[x, y]`` in the full-resolution image, origin at its top-left corner."""
+    lngLat: Sequence[float]
+    """``[longitude, latitude]``."""
+
+
+class GeorefGcp(_GeorefGcpBase, total=False):
+    """A ground control point: a pixel in the image and the coordinate it shows."""
+
+    enabled: bool
+    """Default ``True``; a disabled point is kept but not used in the fit."""
+
+
+class GcpResidual(TypedDict, total=False):
+    id: str
+    meters: float
+    """Meters on the ground between where the point says it is and where the fitted transform puts it."""
+
+
+class GeorefFit(TypedDict, total=False):
+    transform: GeorefTransform
+    ok: bool
+    """Enough enabled points to fit this transform."""
+    needed: int
+    residuals: List[GcpResidual]
+    rmse: Optional[float]
+    """Root mean square of the residuals, meters (0 for ``tps``, which passes through every point)."""
+
+
+class GeorefMap(TypedDict, total=False):
+    """A georeferenced image map."""
+
+    id: str
+    projectId: str
+    name: str
+    status: GeorefStatus
+    """``draft`` until published; ``processing`` while it's warped and tiled; then ``ready`` or ``failed``."""
+    statusMessage: Optional[str]
+    """Progress while processing (``Queued``, ``Warping and tiling``), or why it failed."""
+    width: int
+    height: int
+    imageUrl: str
+    """The preview image (``georef.image``)."""
+    previewScale: float
+    """Preview width / image width: divide preview pixel coordinates by it for ``pixel`` values."""
+    gcps: List[GeorefGcp]
+    transform: GeorefTransform
+    resampling: GeorefResampling
+    cropPixels: Optional[List[List[float]]]
+    fit: GeorefFit
+    bounds: Optional[List[float]]
+    """``[west, south, east, north]``, once published."""
+    minZoom: Optional[int]
+    maxZoom: Optional[int]
+    tileJsonUrl: Optional[str]
+    """Raster TileJSON, once published; needs a publishable key (``?key=pk_live_…``)."""
+    tileUrl: Optional[str]
+    downloadUrl: Optional[str]
+    """The warped GeoTIFF (``georef.download``), once published."""
+    publishedAt: Optional[str]
+    createdAt: str
+    updatedAt: str

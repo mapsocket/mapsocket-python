@@ -206,8 +206,9 @@ def _wait_timeout(dataset: str, import_id: str, timeout: float) -> MapSocketErro
 
 
 class Datasets(SyncResource):
-    """Hosted datasets (secret key): your features stored by MapSocket, served as live tiles by tilesets made in the
-    dashboard. Datasets are named in paths, features by your own id."""
+    """Hosted datasets (secret key): your features stored by MapSocket, served as live tiles by tilesets
+    (:class:`~mapsocket.resources.Tilesets` or the dashboard). Datasets are named in paths, features by your own
+    id."""
 
     def _long(self, timeout: Optional[float]) -> float:
         return timeout if timeout is not None else max(self._t.config.timeout, LONG_TIMEOUT)

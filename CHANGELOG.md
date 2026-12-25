@@ -21,6 +21,34 @@ All notable changes to this project are documented here. The format follows
 - `EventType.UNBLOCKED` (`user.unblocked`: a block lifted through the API or dashboard, or a timed block that ran
   out) and `GeoEvent["data"]`: for `user.blocked` and `user.unblocked`, `source` (`rule`, `api`, `dashboard` or
   `expired`), `blockedUntil` and, for rule blocks, `rule`. `user.blocked` now also comes from API and dashboard blocks.
+- `client.tilesets` (and the async client's) for tilesets over hosted datasets, secret key: `list`, `create` (returns
+  `{"tileset", "deployError"?}`: the tileset is kept when its worker can't start), `get`, `update` (`None` clears
+  `attribution` or `description`), `delete` and `deploy`. `create` is retried only after 429 `rate_limited`.
+- `client.georef` for georeferenced image maps, secret key: `list`, `upload` (a path, bytes or a binary file, sent as
+  multipart/form-data; read into memory so a 429 can be retried, at most 200 MB), `get`, `update` (control points,
+  transform, resampling, crop; `crop_pixels=None` clears it), `publish` (202), `wait_for_publish` (polls until the map
+  isn't `processing`), `delete`, and the binary `image` (the preview) and `download` (the warped GeoTIFF), returned as
+  bytes or streamed to a path or file with `to=`. `upload` and `publish` are retried only after 429 `rate_limited`;
+  downloads only before their body starts.
+- `client.elevation_profile(line=, polyline=, precision=, samples=, spacing=, units=)`: `POST /v1/elevation/profile`,
+  a line as `(latitude, longitude)` pairs, a GeoJSON LineString or an encoded polyline.
+- `client.geofences.refresh(tag, external_id)` and `refresh_isochrones(tag=, after=, computed_before=, limit=)`
+  (`refreshed`, `failed`, `next`, `stopped`; retried only after 429 `rate_limited`). `Geofence["isochroneComputedAt"]`.
+- `client.trips.create(stops=[...])` for trips with stops (secret key), `Trip["stops"]` and `Trip["currentStopIndex"]`,
+  and `client.trips.skip_stop(id, index)` (retried only after 429 `rate_limited`).
+- `EventType.APPROACHING_TRIP_STOP` and `ARRIVED_AT_TRIP_STOP` (`user.approaching_trip_stop`,
+  `user.arrived_at_trip_stop`), `TripStopEventData`, `BlockEventData` and `mapsocket.types.trip_stop_data(event)`.
+- `mapsocket.ErrorCode`: the known error codes, including the new `conflict`, `worker_unavailable`,
+  `dashboard_only`, `invalid_tileset`, `not_published`, `payload_too_large`, `busy`, `not_isochrone`,
+  `geofence_changed`, `refresh_running`, `routing_unavailable`, `routing_not_configured` and `trip_changed`.
+- Types `Tileset`, `TilesetLayer`, `TilesetCreateResult`, `HostedLayerInput`, `GeorefMap`, `GeorefGcp`, `GeorefFit`,
+  `GcpResidual`, `ElevationProfile`, `ElevationProfilePoint`, `RefreshIsochronesResult`, `RefreshedIsochrone`,
+  `FailedIsochrone`, `ApiErrorBody`, `TripStop`, `TripStopInput` and their literals.
+
+### Changed
+
+- 503 `worker_unavailable` is never retried: the API answers it after saving the change.
+- README: the hosted datasets example is formatted as `ruff format` wants it.
 
 ## [0.4.0] - 2026-12-25
 
