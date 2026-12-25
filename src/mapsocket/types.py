@@ -101,6 +101,7 @@ class EventType(str, enum.Enum):
     STOPPED_TRIP = "user.stopped_trip"
     FAILED_FRAUD_CHECK = "user.failed_fraud_check"
     BLOCKED = "user.blocked"
+    UNBLOCKED = "user.unblocked"
 
     def __str__(self) -> str:
         return self.value
@@ -286,6 +287,9 @@ class GeoEvent(TypedDict, total=False):
     verifiedAt: Optional[str]
     createdAt: str
     actualCreatedAt: str
+    data: Optional[Dict[str, Any]]
+    """Extra facts for some types. ``user.blocked`` and ``user.unblocked``: ``source`` (``rule``, ``api``,
+    ``dashboard`` or ``expired``), ``blockedUntil``, and ``rule`` (1-based) for rule blocks. ``None`` otherwise."""
 
 
 class FraudSignal(TypedDict, total=False):
