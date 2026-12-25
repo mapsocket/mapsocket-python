@@ -87,6 +87,14 @@ asyncio.run(main())
 | `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
 | `client.fraud.challenge(platform=, user_id=, device_id=)` (either key; paid plans) | `POST /v1/fraud/challenge` |
 | `client.fraud.attest(platform=, user_id=, device_id=, nonce=, token=, key_id=, attestation=, assertion=)` (either key; paid plans) | `POST /v1/fraud/attest` |
+| `client.datasets.list / create / get / update / delete` | `/v1/datasets`, `/v1/datasets/{name}` |
+| `client.datasets.add_column(name, name=, type=)` / `drop_column(name, column)` | `/v1/datasets/{name}/columns…` |
+| `client.datasets.list_features(name, bbox=, limit=, cursor=)` / `iter_features(name, bbox=, limit=)` (every page) | `GET /v1/datasets/{name}/features` |
+| `client.datasets.get_feature(name, id)` / `put_feature(name, id, geometry=, properties=)` / `delete_feature(name, id)` | `/v1/datasets/{name}/features/{id}` |
+| `client.datasets.write_features(name, upsert=, delete=)` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
+| `client.datasets.import_file(name, file, filename=, mode=, id_property=, layer=, auto_columns=)` | `POST /v1/datasets/{name}/import` |
+| `client.datasets.get_import(name, id)` / `list_imports(name)` / `wait_for_import(name, id)` | `/v1/datasets/{name}/imports…` |
+| `client.datasets.export(name)` | `GET /v1/datasets/{name}/export` |
 
 Pass the end user's IP as `ip=` to `track()` and `fraud.check()` so the network signals (Tor, datacenter, IP country)
 run on their address rather than your server's. Without it, those signals are skipped. They run on paid plans once
@@ -123,6 +131,38 @@ client.trips.update("order-1001", status="started", scheduled_arrival_at=None)
 ```
 
 Datetime arguments accept `datetime` objects (naive ones are treated as UTC) or RFC 3339 strings.
+
+### Hosted datasets
+
+Datasets hold your own features (GeoJSON with your own `id`, a string or an integer), stored by MapSocket and served
+as live tiles by tilesets made in the dashboard; tiles follow every write. Every dataset call needs a secret key
+(a publishable key gets 403 `secret_key_required`). Datasets are named in paths, like geofence tags.
+
+```python
+client.datasets.create(name="stores", geometry_type="Point", columns=[{"name": "status", "type": "text"}])
+client.datasets.write_features(
+    "stores",
+    upsert=[{"id": "store-17", "geometry": {"type": "Point", "coordinates": [2.3522, 48.8566]},
+             "properties": {"status": "open"}}],
+)
+for store in client.datasets.iter_features("stores", bbox=(2, 48, 3, 49)):
+    print(store["id"])
+
+job = client.datasets.import_file("stores", "shops.csv", id_property="name")  # a path, bytes or an open file
+job = client.datasets.wait_for_import("stores", job)  # polls until "done" or "failed"
+print(job["status"], job["result"] or job["message"])
+```
+
+`import_file` sends the file as the request body, with `filename` (default: the path's or open file's name) telling
+the API what it is by its extension (`.geojson`, `.json`, `.csv`, `.gpkg`, `.zip`, `.kml`, `.kmz`, `.fgb`, `.gml`,
+`.gpx`). Text you have in memory goes as bytes: `import_file("stores", csv.encode(), filename="shops.csv")`. Imports
+and `export` wait at least 2 minutes per attempt (`timeout=` to change it). `wait_for_import` polls every 2 seconds
+for up to 10 minutes (`interval=`, `timeout=`); it returns a failed import rather than raising, so check `status`.
+
+`write_features` takes up to 1000 upserts and deletes together, in one transaction. Ids and names of `.` or `..`
+are refused with `invalid_request` before anything is sent (URLs resolve them, escaped or not, so the request would
+reach another endpoint); `delete_feature` deletes such an id in a batch instead. Everything else in a path is
+percent-encoded.
 
 ### Listing
 
@@ -161,8 +201,10 @@ The SDK retries up to 3 times, with exponential backoff and jitter, on:
 - `502`, `503`, `504`,
 - network errors and timeouts.
 
-It never retries other 4xx responses or `monthly_quota_exceeded`. `fraud.attest()` isn't safe to send twice (its
-nonce is single use), so it's retried only after `429 rate_limited`. A `Retry-After` over 60 seconds is not waited
+It never retries other 4xx responses or `monthly_quota_exceeded`. Calls that aren't safe to send twice are retried
+only after `429 rate_limited`, which the API sends before doing anything: `fraud.attest()` (its nonce is single
+use), `datasets.create()`, `datasets.add_column()` and `datasets.import_file()` (an append import sent twice would
+load the file twice). After a timeout, network error or 5xx the first attempt may have worked, so those are raised. A `Retry-After` over 60 seconds is not waited
 out; the error is raised with `retry_after` set so you can schedule the retry yourself.
 
 ```python

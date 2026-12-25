@@ -184,8 +184,11 @@ class Request:
     path: str
     params: Dict[str, str] = field(default_factory=dict)
     json: Any = None
-    content: Optional[str] = None
+    content: Optional[Union[str, bytes]] = None
     content_type: Optional[str] = None
+    """Content-Type for ``content``. Default ``text/plain`` for text, ``application/octet-stream`` for bytes."""
+    timeout: Optional[float] = None
+    """Seconds per attempt for this request, instead of the client's."""
     unwrap: Optional[str] = None
     """Return ``body[unwrap]`` instead of the whole body."""
     retry_unsafe: bool = False
@@ -243,7 +246,10 @@ def build_kwargs(config: Config, req: Request) -> Dict[str, Any]:
         "url": f"{config.base_url}/v1{req.path}",
         "params": req.params or None,
     }
-    if req.content is not None:
+    if isinstance(req.content, bytes):
+        kwargs["content"] = req.content
+        kwargs["headers"] = {"Content-Type": req.content_type or "application/octet-stream"}
+    elif req.content is not None:
         kwargs["content"] = req.content.encode("utf-8")
         kwargs["headers"] = {"Content-Type": req.content_type or "text/plain"}
     elif req.json is not None:

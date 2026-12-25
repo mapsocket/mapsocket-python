@@ -10,6 +10,7 @@ from ._errors import MapSocketError
 from ._transport import AsyncTransport, SyncTransport
 from .resources import (
     AsyncBeacons,
+    AsyncDatasets,
     AsyncEvents,
     AsyncFraud,
     AsyncGeofences,
@@ -17,6 +18,7 @@ from .resources import (
     AsyncTrips,
     AsyncUsers,
     Beacons,
+    Datasets,
     Events,
     Fraud,
     Geofences,
@@ -89,6 +91,7 @@ class MapSocket:
     beacons: Beacons
     places: Places
     fraud: Fraud
+    datasets: Datasets
 
     def __init__(
         self,
@@ -109,6 +112,7 @@ class MapSocket:
         self.beacons = Beacons(self._transport)
         self.places = Places(self._transport)
         self.fraud = Fraud(self._transport)
+        self.datasets = Datasets(self._transport)
 
     @property
     def base_url(self) -> str:
@@ -235,6 +239,7 @@ class AsyncMapSocket:
     beacons: AsyncBeacons
     places: AsyncPlaces
     fraud: AsyncFraud
+    datasets: AsyncDatasets
 
     def __init__(
         self,
@@ -255,6 +260,7 @@ class AsyncMapSocket:
         self.beacons = AsyncBeacons(self._transport)
         self.places = AsyncPlaces(self._transport)
         self.fraud = AsyncFraud(self._transport)
+        self.datasets = AsyncDatasets(self._transport)
 
     @property
     def base_url(self) -> str:

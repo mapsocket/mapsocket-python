@@ -32,7 +32,11 @@ class SyncTransport:
             kwargs = build_kwargs(self.config, req)
             headers = {**self.config.headers, **kwargs.pop("headers", {})}
             try:
-                response = self.http.request(headers=headers, timeout=self.config.timeout, **kwargs)
+                response = self.http.request(
+                    headers=headers,
+                    timeout=self.config.timeout if req.timeout is None else req.timeout,
+                    **kwargs,
+                )
             except httpx.TransportError as exc:
                 error = error_from_exception(exc)
                 cause: Optional[BaseException] = exc
@@ -69,7 +73,11 @@ class AsyncTransport:
             kwargs = build_kwargs(self.config, req)
             headers = {**self.config.headers, **kwargs.pop("headers", {})}
             try:
-                response = await self.http.request(headers=headers, timeout=self.config.timeout, **kwargs)
+                response = await self.http.request(
+                    headers=headers,
+                    timeout=self.config.timeout if req.timeout is None else req.timeout,
+                    **kwargs,
+                )
             except httpx.TransportError as exc:
                 error: MapSocketError = error_from_exception(exc)
                 cause: Optional[BaseException] = exc
