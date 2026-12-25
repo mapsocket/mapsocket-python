@@ -567,6 +567,7 @@ def test_track_sends_device_signals(client: MapSocket, mock: respx.MockRouter) -
     assert FraudSignalCode.parse(result["user"]["fraud"]["signals"][0]["code"]) == "fraud_new"
     assert EventType.parse(result["events"][0]["type"]) is EventType.FAILED_FRAUD_CHECK
     assert EventType.parse("user.blocked") is EventType.BLOCKED
+    assert EventType.parse("user.unblocked") is EventType.UNBLOCKED
     assert FraudSignalCode.parse("fraud_ip_tor") is FraudSignalCode.IP_TOR
     assert FraudSignalCode.parse("fraud_integrity_failed") is FraudSignalCode.INTEGRITY_FAILED
     assert FraudSignalCode.parse("fraud_attestation_failed") is FraudSignalCode.ATTESTATION_FAILED
