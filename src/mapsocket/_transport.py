@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 import httpx
 
@@ -17,6 +17,8 @@ from ._core import (
 )
 from ._core import should_retry as _should_retry
 from ._errors import MapSocketError
+
+T = TypeVar("T")
 
 
 class SyncTransport:
@@ -45,6 +47,43 @@ class SyncTransport:
                     return decode(response, req)
                 error = error_from_response(response)
                 cause = None
+            delay = (
+                retry_delay(attempt, error)
+                if attempt < self.config.max_retries and _should_retry(error, req)
+                else None
+            )
+            if delay is None:
+                raise error from cause
+            self.sleep(delay)
+            attempt += 1
+
+    def stream(self, req: Request, consume: Callable[[httpx.Response], T]) -> T:
+        """Like :meth:`send`, for a binary response: ``consume`` reads the successful response's body as it arrives.
+
+        Retries happen before a successful response starts; an error while ``consume`` reads the body is raised, not
+        retried (part of it may already be written).
+        """
+        attempt = 0
+        while True:
+            kwargs = build_kwargs(self.config, req)
+            headers = {**self.config.headers, **kwargs.pop("headers", {})}
+            try:
+                with self.http.stream(
+                    headers=headers,
+                    timeout=self.config.timeout if req.timeout is None else req.timeout,
+                    **kwargs,
+                ) as response:
+                    if response.is_success:
+                        try:
+                            return consume(response)
+                        except httpx.TransportError as exc:
+                            raise error_from_exception(exc) from exc
+                    response.read()
+                    error = error_from_response(response)
+                    cause: Optional[BaseException] = None
+            except httpx.TransportError as exc:
+                error = error_from_exception(exc)
+                cause = exc
             delay = (
                 retry_delay(attempt, error)
                 if attempt < self.config.max_retries and _should_retry(error, req)
@@ -86,6 +125,39 @@ class AsyncTransport:
                     return decode(response, req)
                 error = error_from_response(response)
                 cause = None
+            delay = (
+                retry_delay(attempt, error)
+                if attempt < self.config.max_retries and _should_retry(error, req)
+                else None
+            )
+            if delay is None:
+                raise error from cause
+            await self.sleep(delay)
+            attempt += 1
+
+    async def stream(self, req: Request, consume: Callable[[httpx.Response], Awaitable[T]]) -> T:
+        """See :meth:`SyncTransport.stream`."""
+        attempt = 0
+        while True:
+            kwargs = build_kwargs(self.config, req)
+            headers = {**self.config.headers, **kwargs.pop("headers", {})}
+            try:
+                async with self.http.stream(
+                    headers=headers,
+                    timeout=self.config.timeout if req.timeout is None else req.timeout,
+                    **kwargs,
+                ) as response:
+                    if response.is_success:
+                        try:
+                            return await consume(response)
+                        except httpx.TransportError as exc:
+                            raise error_from_exception(exc) from exc
+                    await response.aread()
+                    error: MapSocketError = error_from_response(response)
+                    cause: Optional[BaseException] = None
+            except httpx.TransportError as exc:
+                error = error_from_exception(exc)
+                cause = exc
             delay = (
                 retry_delay(attempt, error)
                 if attempt < self.config.max_retries and _should_retry(error, req)

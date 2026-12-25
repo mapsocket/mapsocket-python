@@ -26,6 +26,9 @@ MAX_BACKOFF = 8.0
 MAX_RETRY_AFTER = 60.0
 
 RETRYABLE_STATUSES = frozenset({502, 503, 504})
+# Answers the API gives on purpose after doing the work (503 worker_unavailable: a tileset edit was saved but its
+# worker couldn't take it yet). Sending the request again wouldn't change that.
+NEVER_RETRIED_CODES = frozenset({"worker_unavailable"})
 
 
 class NotGiven:
@@ -187,6 +190,11 @@ class Request:
     content: Optional[Union[str, bytes]] = None
     content_type: Optional[str] = None
     """Content-Type for ``content``. Default ``text/plain`` for text, ``application/octet-stream`` for bytes."""
+    files: Optional[Dict[str, Tuple[str, bytes, str]]] = None
+    """A multipart/form-data body: ``{field: (filename, bytes, content type)}``, with ``data`` as its text fields."""
+    data: Optional[Dict[str, str]] = None
+    accept: Optional[str] = None
+    """The Accept header instead of ``application/json``, for binary downloads."""
     timeout: Optional[float] = None
     """Seconds per attempt for this request, instead of the client's."""
     unwrap: Optional[str] = None
@@ -246,7 +254,12 @@ def build_kwargs(config: Config, req: Request) -> Dict[str, Any]:
         "url": f"{config.base_url}/v1{req.path}",
         "params": req.params or None,
     }
-    if isinstance(req.content, bytes):
+    if req.files is not None:
+        # httpx writes the multipart body (and its Content-Type with the boundary) again on every attempt.
+        kwargs["files"] = req.files
+        if req.data:
+            kwargs["data"] = req.data
+    elif isinstance(req.content, bytes):
         kwargs["content"] = req.content
         kwargs["headers"] = {"Content-Type": req.content_type or "application/octet-stream"}
     elif req.content is not None:
@@ -254,6 +267,8 @@ def build_kwargs(config: Config, req: Request) -> Dict[str, Any]:
         kwargs["headers"] = {"Content-Type": req.content_type or "text/plain"}
     elif req.json is not None:
         kwargs["json"] = req.json
+    if req.accept is not None:
+        kwargs["headers"] = {**kwargs.get("headers", {}), "Accept": req.accept}
     return kwargs
 
 
@@ -299,6 +314,8 @@ def error_from_exception(exc: httpx.TransportError) -> MapSocketError:
 
 
 def should_retry(error: MapSocketError, req: Optional[Request] = None) -> bool:
+    if error.code in NEVER_RETRIED_CODES:
+        return False
     if req is not None and req.retry_unsafe:
         return error.status == 429 and error.code == "rate_limited"
     if error.status == 0:

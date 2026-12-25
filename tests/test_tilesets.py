@@ -1,0 +1,195 @@
+"""Tilesets: every call, bodies, path escaping, the 503 worker_unavailable answer and retries."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, List
+
+import httpx
+import pytest
+import respx
+
+from mapsocket import AsyncMapSocket, ErrorCode, MapSocket, MapSocketError
+
+RATE_LIMITED = {"error": {"code": "rate_limited", "message": "Too many requests for this key. Retry in 0s."}}
+UNAVAILABLE = {"error": {"code": "unavailable", "message": "Try again"}}
+NOT_APPLIED = {
+    "error": {
+        "code": "worker_unavailable",
+        "message": "Saved, but the worker couldn't take the change yet (down). Deploy the tileset again.",
+    }
+}
+TILESET = {
+    "id": "s1",
+    "name": "stores-live",
+    "minZoom": 0,
+    "maxZoom": 14,
+    "layers": [
+        {
+            "dataset": "stores",
+            "properties": ["status"],
+            "allProperties": False,
+            "minZoom": None,
+            "maxZoom": None,
+            "simplifyTolerance": None,
+            "derivedPoints": ["centroid"],
+        }
+    ],
+    "layerNames": ["stores", "stores_centroids"],
+    "attribution": None,
+    "description": None,
+    "status": "live",
+    "statusMessage": None,
+    "tileJsonUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live.json",
+    "tileUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live/{z}/{x}/{y}.pbf",
+    "eventsUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live/events",
+    "lastUpdateAt": None,
+    "createdAt": "2026-12-25T10:00:00.000Z",
+}
+
+
+def body(route: respx.Route, index: int = -1) -> Any:
+    return json.loads(route.calls[index].request.content)
+
+
+def test_list_create_get_update_delete_deploy(client: MapSocket, mock: respx.MockRouter) -> None:
+    listed = mock.get("/tilesets").respond(200, json={"tilesets": [TILESET]})
+    created = mock.post("/tilesets").respond(201, json={"tileset": TILESET})
+    got = mock.get("/tilesets/stores-live").respond(200, json={"tileset": TILESET})
+    patched = mock.patch("/tilesets/stores-live").respond(200, json={"tileset": {**TILESET, "maxZoom": 16}})
+    deleted = mock.delete("/tilesets/stores-live").respond(204)
+    deployed = mock.post("/tilesets/stores-live/deploy").respond(200, json={"tileset": TILESET})
+
+    assert client.tilesets.list() == [TILESET]
+    result = client.tilesets.create(
+        name="stores-live",
+        layers=[{"dataset": "stores", "properties": ("status",), "derivedPoints": ("centroid",)}],
+        max_zoom=14,
+        attribution="© Acme",
+    )
+    assert result == {"tileset": TILESET}
+    assert "deployError" not in result
+    assert body(created) == {
+        "name": "stores-live",
+        "maxZoom": 14,
+        "layers": [{"dataset": "stores", "properties": ["status"], "derivedPoints": ["centroid"]}],
+        "attribution": "© Acme",
+    }
+    assert client.tilesets.get("stores-live")["layerNames"] == ["stores", "stores_centroids"]
+    assert client.tilesets.update("stores-live", max_zoom=16, attribution=None)["maxZoom"] == 16
+    assert body(patched) == {"maxZoom": 16, "attribution": None}
+    client.tilesets.delete("stores-live")
+    assert client.tilesets.deploy("stores-live") == TILESET
+    assert listed.called and got.called and deleted.called and deployed.called
+
+
+def test_update_sends_an_empty_property_list_and_replaces_layers(
+    client: MapSocket, mock: respx.MockRouter
+) -> None:
+    patched = mock.patch("/tilesets/t").respond(200, json={"tileset": TILESET})
+    client.tilesets.update("t", layers=[{"dataset": "stores", "properties": []}], description=None)
+    assert body(patched) == {"layers": [{"dataset": "stores", "properties": []}], "description": None}
+
+
+def test_create_returns_the_deploy_error(client: MapSocket, mock: respx.MockRouter) -> None:
+    failed = {**TILESET, "status": "failed", "statusMessage": "No worker"}
+    error = {
+        "code": "worker_unavailable",
+        "message": "Made, but its worker couldn't start yet. Deploy it again.",
+    }
+    mock.post("/tilesets").respond(201, json={"tileset": failed, "deployError": error})
+    result = client.tilesets.create(name="stores-live", layers=[{"dataset": "stores"}])
+    assert result["tileset"]["status"] == "failed"
+    assert result["deployError"]["code"] == ErrorCode.WORKER_UNAVAILABLE
+
+
+def test_list_tolerates_a_missing_list(client: MapSocket, mock: respx.MockRouter) -> None:
+    mock.get("/tilesets").respond(200, json={})
+    assert client.tilesets.list() == []
+
+
+def test_names_are_escaped_and_dot_segments_refused(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.get("/tilesets/a%2Fb").respond(200, json={"tileset": TILESET})
+    client.tilesets.get("a/b")
+    assert route.calls.last.request.url.raw_path == b"/v1/tilesets/a%2Fb"
+    for bad in (".", ".."):
+        with pytest.raises(MapSocketError) as info:
+            client.tilesets.deploy(bad)
+        assert info.value.code == "invalid_request"
+
+
+def test_update_raises_worker_unavailable_without_retrying(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    route = mock.patch("/tilesets/stores-live").respond(503, json=NOT_APPLIED)
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.update("stores-live", layers=[{"dataset": "stores"}, {"dataset": "roads"}])
+    assert info.value.status == 503
+    assert info.value.code == ErrorCode.WORKER_UNAVAILABLE
+    assert "Saved" in info.value.message
+    assert route.call_count == 1 and sleeps == []
+
+
+def test_create_is_retried_only_after_429_rate_limited(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    down = mock.post("/tilesets").respond(503, json=UNAVAILABLE)
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.create(name="t", layers=[{"dataset": "stores"}])
+    assert info.value.status == 503 and down.call_count == 1 and sleeps == []
+
+    mock.post("/tilesets").mock(
+        side_effect=[
+            httpx.Response(429, json=RATE_LIMITED, headers={"Retry-After": "0"}),
+            httpx.Response(201, json={"tileset": TILESET}),
+        ]
+    )
+    assert client.tilesets.create(name="t", layers=[{"dataset": "stores"}])["tileset"] == TILESET
+    assert len(sleeps) == 1
+
+
+def test_deploy_and_reads_keep_the_usual_retries(
+    client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
+) -> None:
+    route = mock.post("/tilesets/t/deploy").mock(
+        side_effect=[httpx.Response(503, json=UNAVAILABLE), httpx.Response(200, json={"tileset": TILESET})]
+    )
+    assert client.tilesets.deploy("t") == TILESET
+    assert route.call_count == 2 and len(sleeps) == 1
+
+
+def test_plan_limit_and_dashboard_only(client: MapSocket, mock: respx.MockRouter) -> None:
+    mock.post("/tilesets").respond(
+        402, json={"error": {"code": "plan_limit", "message": "Your plan has 1 tileset."}}
+    )
+    mock.get("/tilesets/parcels").respond(
+        400, json={"error": {"code": "dashboard_only", "message": "parcels reads your own database."}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.create(name="t", layers=[{"dataset": "stores"}])
+    assert (info.value.status, info.value.code) == (402, "plan_limit")
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.get("parcels")
+    assert info.value.code == ErrorCode.DASHBOARD_ONLY
+
+
+@pytest.mark.anyio
+async def test_async_tilesets(aclient: AsyncMapSocket, mock: respx.MockRouter, sleeps: List[float]) -> None:
+    mock.get("/tilesets").respond(200, json={"tilesets": [TILESET]})
+    created = mock.post("/tilesets").respond(201, json={"tileset": TILESET})
+    mock.get("/tilesets/t").respond(200, json={"tileset": TILESET})
+    mock.delete("/tilesets/t").respond(204)
+    mock.post("/tilesets/t/deploy").respond(200, json={"tileset": TILESET})
+    not_applied = mock.patch("/tilesets/t").respond(503, json=NOT_APPLIED)
+
+    assert await aclient.tilesets.list() == [TILESET]
+    assert (await aclient.tilesets.create(name="t", layers=[{"dataset": "stores"}], min_zoom=2))[
+        "tileset"
+    ] == TILESET
+    assert body(created) == {"name": "t", "minZoom": 2, "layers": [{"dataset": "stores"}]}
+    assert await aclient.tilesets.get("t") == TILESET
+    with pytest.raises(MapSocketError) as info:
+        await aclient.tilesets.update("t", max_zoom=12)
+    assert info.value.code == "worker_unavailable" and not_applied.call_count == 1 and sleeps == []
+    assert await aclient.tilesets.deploy("t") == TILESET
+    await aclient.tilesets.delete("t")

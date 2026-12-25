@@ -70,13 +70,17 @@ asyncio.run(main())
 | `client.context(lat, lng)` | `GET /v1/context` |
 | `client.search_places(lat, lng, radius=, limit=, chains=, categories=)` | `GET /v1/search/places` |
 | `client.elevation([(lat, lng), ...], units="m" \| "ft")` | `GET /v1/elevation` (1-100 points) |
+| `client.elevation_profile(line=[(lat, lng), ...] \| polyline=, precision=, samples= \| spacing=, units=)` | `POST /v1/elevation/profile` |
 | `client.geofences.list / create / get / upsert / delete` | `/v1/geofences`, `/v1/geofences/{tag}/{externalId}` |
 | `client.geofences.import_geojson(fc, tag=...)` / `import_csv(text)` | `POST /v1/geofences/import` |
 | `client.geofences.search(lat, lng, radius=, tags=, limit=)` | `GET /v1/search/geofences` |
 | `client.geofences.check([(lat, lng), ...], tag=)` | `POST /v1/geofences/check` |
 | `client.geofences.check_point(tag, external_id, lat, lng)` | `GET /v1/geofences/{tag}/{externalId}/check` |
 | `client.geofences.list_users(tag, external_id)` | `GET /v1/geofences/{tag}/{externalId}/users` |
-| `client.trips.list / create / get / update / delete` | `/v1/trips`, `/v1/trips/{id}` |
+| `client.geofences.refresh(tag, external_id)` (isochrones) | `POST /v1/geofences/{tag}/{externalId}/refresh` |
+| `client.geofences.refresh_isochrones(tag=, after=, computed_before=, limit=)` | `POST /v1/geofences/refresh-isochrones` |
+| `client.trips.list / create / get / update / delete` (`create(stops=[...])` for a trip with stops) | `/v1/trips`, `/v1/trips/{id}` |
+| `client.trips.skip_stop(id, index)` | `POST /v1/trips/{id}/stops/{index}/skip` |
 | `client.events.list / get / delete / verify` | `/v1/events`, `/v1/events/{id}`, `/v1/events/{id}/verification` |
 | `client.users.list / get / delete / search` | `/v1/users`, `/v1/users/{userId}`, `/v1/search/users` |
 | `client.beacons.list / create / get / upsert / delete` | `/v1/beacons`, `/v1/beacons/{tag}/{externalId}` |
@@ -95,6 +99,10 @@ asyncio.run(main())
 | `client.datasets.import_file(name, file, filename=, mode=, id_property=, layer=, auto_columns=)` | `POST /v1/datasets/{name}/import` |
 | `client.datasets.get_import(name, id)` / `list_imports(name)` / `wait_for_import(name, id)` | `/v1/datasets/{name}/imports…` |
 | `client.datasets.export(name)` | `GET /v1/datasets/{name}/export` |
+| `client.tilesets.list / create / get / update / delete / deploy` | `/v1/tilesets`, `/v1/tilesets/{name}`, `/v1/tilesets/{name}/deploy` |
+| `client.georef.list / upload / get / update / delete` | `/v1/georef/maps`, `/v1/georef/maps/{id}` |
+| `client.georef.publish(id)` / `wait_for_publish(id)` (polls until ready or failed) | `POST /v1/georef/maps/{id}/publish`, `GET /v1/georef/maps/{id}` |
+| `client.georef.image(id, to=)` / `download(id, to=)` (bytes, or written to a path or file) | `GET /v1/georef/maps/{id}/image`, `/download` |
 
 Pass the end user's IP as `ip=` to `track()` and `fraud.check()` so the network signals (Tor, datacenter, IP country)
 run on their address rather than your server's. Without it, those signals are skipped. They run on paid plans once
@@ -135,15 +143,20 @@ Datetime arguments accept `datetime` objects (naive ones are treated as UTC) or 
 ### Hosted datasets
 
 Datasets hold your own features (GeoJSON with your own `id`, a string or an integer), stored by MapSocket and served
-as live tiles by tilesets made in the dashboard; tiles follow every write. Every dataset call needs a secret key
+as live tiles by [tilesets](#tilesets); tiles follow every write. Every dataset call needs a secret key
 (a publishable key gets 403 `secret_key_required`). Datasets are named in paths, like geofence tags.
 
 ```python
 client.datasets.create(name="stores", geometry_type="Point", columns=[{"name": "status", "type": "text"}])
 client.datasets.write_features(
     "stores",
-    upsert=[{"id": "store-17", "geometry": {"type": "Point", "coordinates": [2.3522, 48.8566]},
-             "properties": {"status": "open"}}],
+    upsert=[
+        {
+            "id": "store-17",
+            "geometry": {"type": "Point", "coordinates": [2.3522, 48.8566]},
+            "properties": {"status": "open"},
+        }
+    ],
 )
 for store in client.datasets.iter_features("stores", bbox=(2, 48, 3, 49)):
     print(store["id"])
@@ -163,6 +176,128 @@ for up to 10 minutes (`interval=`, `timeout=`); it returns a failed import rathe
 are refused with `invalid_request` before anything is sent (URLs resolve them, escaped or not, so the request would
 reach another endpoint); `delete_feature` deletes such an id in a batch instead. Everything else in a path is
 percent-encoded.
+
+### Tilesets
+
+A tileset serves hosted datasets as vector tiles, one layer per dataset, made when they're first asked for. Every
+call needs a secret key, and tilesets are named in paths. Tile sources over your own database (Enterprise) stay in
+the dashboard: by name they answer 400 `dashboard_only`, and `list()` leaves them out.
+
+```python
+result = client.tilesets.create(
+    name="stores-live",
+    layers=[{"dataset": "stores", "properties": ["status"], "derivedPoints": ["point_on_surface"]}],
+    max_zoom=16,
+)
+tileset = result["tileset"]
+if "deployError" in result:  # made, but its worker couldn't start: try again
+    tileset = client.tilesets.deploy("stores-live")
+print(tileset["tileJsonUrl"], tileset["layerNames"])  # give a map the TileJSON URL with ?key=pk_live_…
+
+try:
+    client.tilesets.update("stores-live", layers=[{"dataset": "stores"}, {"dataset": "roads"}])
+except MapSocketError as err:
+    if err.code != ErrorCode.WORKER_UNAVAILABLE:
+        raise
+    client.tilesets.deploy("stores-live")  # the edit was saved; this applies it
+```
+
+A layer is `{"dataset", "properties"?, "minZoom"?, "maxZoom"?, "simplifyTolerance"?, "derivedPoints"?}`; leave out
+`properties` for every column, or send `[]` for none. New layers reach a running tileset by restarting its worker; if
+that can't happen yet the change is saved and `update()` raises 503 `worker_unavailable`, which isn't retried. A taken
+name is 409 `conflict`; over the plan's tilesets or layers, 402 `plan_limit`.
+
+### Georeferenced maps
+
+Upload a scanned map, site plan or aerial photo, match points on it to coordinates, and publish it as raster tiles
+and a Cloud-Optimized GeoTIFF. Secret key only; a key reaches only its own project's maps.
+
+```python
+m = client.georef.upload("harbour-1890.tif", name="Harbour 1890")  # a path, bytes or a binary file
+client.georef.update(
+    m["id"],
+    gcps=[
+        {"id": "a", "pixel": [412, 388], "lngLat": [-9.1427, 38.7069]},
+        {"id": "b", "pixel": [7511, 402], "lngLat": [-9.1285, 38.7072]},
+        {"id": "c", "pixel": [3920, 5610], "lngLat": [-9.1360, 38.6981]},
+    ],
+    transform="polynomial1",
+    crop_pixels=[(120, 90), (7890, 90), (7890, 5910), (120, 5910)],
+)
+m = client.georef.wait_for_publish(client.georef.publish(m["id"]))  # polls until "ready" or "failed"
+if m["status"] == "ready":
+    client.georef.download(m["id"], "harbour-1890-3857.tif")  # streamed to the file
+preview = client.georef.image(m["id"])  # the preview's bytes
+```
+
+`upload()` sends multipart/form-data (`file`, `name`). The image is read into memory first, so a 429 `rate_limited`
+can be retried with the same body; it's the only error an upload is retried after, since each upload makes a new map.
+Images over 200 MB raise `payload_too_large` before anything is sent. Uploads wait at least 15 minutes per attempt,
+downloads 2 (`timeout=` to change it). `image()` and `download()` return the bytes, or with `to=` (a path or a binary
+file) write them as they arrive and return the byte count; a path is written as `<path>.part` and renamed when
+complete. A download is retried only before its body starts. `download()` is 404 `not_published` until the map has
+been published. Preview pixels divided by the map's `previewScale` give the `pixel` values `gcps` take.
+
+### Elevation profiles
+
+```python
+profile = client.elevation_profile(line=[(45.8326, 6.8652), (45.9237, 6.8694)], samples=50, units="ft")
+print(profile["length"], profile["ascent"], profile["descent"])  # length in meters; the rest in feet
+for p in profile["elevations"]:
+    print(p["distance"], p["elevation"])  # None where there's no data
+```
+
+`line` is `(latitude, longitude)` pairs or a GeoJSON LineString (2-1,000 points); `polyline=` takes a Google encoded
+polyline instead (`precision=` 5 or 6). Sample with `samples=` (2-100, default 100) or `spacing=` meters, not both.
+One API call per request.
+
+### Isochrone refreshes
+
+`client.geofences.refresh(tag, external_id)` recomputes one isochrone from its stored center, minutes and mode
+(`isochroneComputedAt` says when it last was). `refresh_isochrones()` does up to 25 per call; pass `next` back as
+`after` until it's `None`:
+
+```python
+after = None
+while True:
+    page = client.geofences.refresh_isochrones(
+        tag="store", after=after, computed_before="2026-12-01T00:00:00Z"
+    )
+    for f in page["failed"]:
+        print(f["externalId"], f["error"]["code"])  # keeps its old polygon
+    if page["next"] is None or page["stopped"] not in (None, "time_limit"):
+        break  # done, or out of allowance / routing down: try later
+    after = page["next"]
+```
+
+Each recompute is an API call and one of the project's 1,000 an hour (then 429 `rate_limited` with `retry_after`).
+Errors: 409 `not_isochrone`, `geofence_changed` or `refresh_running` (one bulk call per project at a time), 502
+`routing_unavailable` (the polygon stays). Both calls are retried only after 429 `rate_limited`, never after a
+timeout or 5xx, since the first attempt may have recomputed (and been charged for) isochrones. `refresh()` waits at
+least 30 seconds and `refresh_isochrones()` at least 60 (the API works for up to 20 seconds, then finishes the
+isochrone it's on); `timeout=` changes it.
+
+### Trips with stops
+
+```python
+result = client.trips.create(
+    external_id="route-7",
+    user_id="courier-118",
+    stops=[
+        {"location": (38.7101, -9.1405), "radius": 50, "externalId": "drop-1"},
+        {"geofenceTag": "store", "geofenceExternalId": "baixa"},
+    ],
+)  # secret key
+trip = result["trip"]
+print(trip["currentStopIndex"], [s["status"] for s in trip["stops"]])
+client.trips.skip_stop("route-7", 0)  # the next stop becomes current
+```
+
+Up to 25 stops, each a geofence or a point (`location` as `(latitude, longitude)` or a GeoJSON Point, `radius` in
+meters, default 100); the last one is the destination. As the user reaches each one, MapSocket sends
+`user.approaching_trip_stop` and `user.arrived_at_trip_stop` (`EventType.APPROACHING_TRIP_STOP`,
+`ARRIVED_AT_TRIP_STOP`); `mapsocket.types.trip_stop_data(event)` returns their `data` (`stopIndex`, `stopCount`,
+`stop`). `skip_stop()` is retried only after 429 `rate_limited`.
 
 ### Listing
 
@@ -189,9 +324,14 @@ except MapSocketError as err:
 | 401 | `invalid_key` |
 | 402 | `plan_limit` |
 | 403 | `secret_key_required`, `origin_not_allowed` |
-| 404 | `not_found` |
+| 404 | `not_found`, `not_published` |
+| 409 | `conflict`, `dataset_in_use`, `not_isochrone`, `geofence_changed`, `refresh_running`, `trip_changed` |
+| 413 | `payload_too_large` |
 | 429 | `rate_limited` (with `retry_after`), `monthly_quota_exceeded` |
-| 0 | `network_error`, `timeout` (no response arrived) |
+| 502 / 503 | `routing_unavailable`, `worker_unavailable`, `busy` |
+| 0 | `network_error`, `timeout` (no response arrived), `invalid_request` and `payload_too_large` (refused by the SDK) |
+
+`mapsocket.ErrorCode` lists the known codes as a `str` enum: `err.code == ErrorCode.WORKER_UNAVAILABLE`.
 
 ## Retries and timeouts
 
@@ -204,7 +344,9 @@ The SDK retries up to 3 times, with exponential backoff and jitter, on:
 It never retries other 4xx responses or `monthly_quota_exceeded`. Calls that aren't safe to send twice are retried
 only after `429 rate_limited`, which the API sends before doing anything: `fraud.attest()` (its nonce is single
 use), `datasets.create()`, `datasets.add_column()` and `datasets.import_file()` (an append import sent twice would
-load the file twice). After a timeout, network error or 5xx the first attempt may have worked, so those are raised. A `Retry-After` over 60 seconds is not waited
+load the file twice), `tilesets.create()`, `georef.upload()` and `georef.publish()`, `trips.skip_stop()`,
+`geofences.refresh()` and `geofences.refresh_isochrones()`. After a timeout, network error or 5xx the first attempt may have worked, so those
+are raised. A 503 `worker_unavailable` (a tileset edit saved but not applied yet) is never retried. A `Retry-After` over 60 seconds is not waited
 out; the error is raised with `retry_after` set so you can schedule the retry yourself.
 
 ```python
@@ -297,7 +439,7 @@ async def mapsocket_webhook(
 `ENTERED_PLACE`, `EXITED_PLACE`, `ENTERED_REGION_COUNTRY`, `EXITED_REGION_COUNTRY`, `ENTERED_REGION_STATE`,
 `EXITED_REGION_STATE`, `ENTERED_BEACON`, `EXITED_BEACON`, `STARTED_TRIP`, `UPDATED_TRIP`,
 `APPROACHING_TRIP_DESTINATION`, `ARRIVED_AT_TRIP_DESTINATION`, `ARRIVED_AT_WRONG_TRIP_DESTINATION`,
-`STOPPED_TRIP`, `FAILED_FRAUD_CHECK`, `BLOCKED`). Events carry `type` as a plain string, so new types never break parsing; compare with `==`, or
+`APPROACHING_TRIP_STOP`, `ARRIVED_AT_TRIP_STOP`, `STOPPED_TRIP`, `FAILED_FRAUD_CHECK`, `BLOCKED`, `UNBLOCKED`). Events carry `type` as a plain string, so new types never break parsing; compare with `==`, or
 use `EventType.parse(value)`, which returns the raw string for types the SDK doesn't know yet.
 `mapsocket.FraudLevel` and `mapsocket.FraudSignalCode` work the same way for a fraud result's `level` and signal
 codes.
