@@ -57,6 +57,9 @@ class ErrorCode(str, enum.Enum):
     # Trips with stops.
     TRIP_CHANGED = "trip_changed"
     """409: the trip was restarted or deleted while the change was being worked out."""
+    TASK_TAKEN = "task_taken"
+    """409: another active trip (or another geofence) already has the ``external_project_id`` +
+    ``external_task_id`` pair."""
     # Device attestation.
     ATTESTATION_OFF = "attestation_off"
     ATTESTATION_NOT_CONFIGURED = "attestation_not_configured"

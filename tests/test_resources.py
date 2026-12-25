@@ -202,6 +202,82 @@ CASES: list[tuple[str, Call, str, str, Dict[str, Any], Any, Optional[Any], Optio
     ),
     ("trips.delete", lambda c: c.trips.delete("order-1"), "DELETE", "/trips/order-1", {}, None, None, None),
     (
+        "trips.create with task ids",
+        lambda c: c.trips.create(
+            external_id="order-1041",
+            user_id="driver-118",
+            external_project_id="proj-17",
+            external_task_id="task-204",
+        ),
+        "POST",
+        "/trips",
+        {
+            "trip": {"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"},
+            "events": [
+                {
+                    "id": "e1",
+                    "trip": {"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"},
+                }
+            ],
+        },
+        {
+            "trip": {"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"},
+            "events": [
+                {
+                    "id": "e1",
+                    "trip": {"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"},
+                }
+            ],
+        },
+        {
+            "externalId": "order-1041",
+            "userId": "driver-118",
+            "externalProjectId": "proj-17",
+            "externalTaskId": "task-204",
+        },
+        None,
+    ),
+    (
+        "trips.create with task ids None",
+        lambda c: c.trips.create(
+            external_id="o1", user_id="u1", external_project_id=None, external_task_id=None
+        ),
+        "POST",
+        "/trips",
+        {"trip": {"id": "t1", "externalProjectId": None, "externalTaskId": None}, "events": []},
+        {"trip": {"id": "t1", "externalProjectId": None, "externalTaskId": None}, "events": []},
+        {"externalId": "o1", "userId": "u1", "externalProjectId": None, "externalTaskId": None},
+        None,
+    ),
+    (
+        "trips.list by task",
+        lambda c: c.trips.list(external_project_id="proj-17", external_task_id="task-204"),
+        "GET",
+        "/trips",
+        {"trips": [{"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"}]},
+        [{"id": "t1", "externalProjectId": "proj-17", "externalTaskId": "task-204"}],
+        None,
+        {"externalProjectId": "proj-17", "externalTaskId": "task-204"},
+    ),
+    (
+        "events.list by trip and task",
+        lambda c: c.events.list(
+            trip_id="6f1c2a4e-0000-4000-8000-000000000001",
+            external_project_id="proj 17",
+            external_task_id="task-204",
+        ),
+        "GET",
+        "/events",
+        {"events": [{"id": "e1"}]},
+        [{"id": "e1"}],
+        None,
+        {
+            "tripId": "6f1c2a4e-0000-4000-8000-000000000001",
+            "externalProjectId": "proj 17",
+            "externalTaskId": "task-204",
+        },
+    ),
+    (
         "events.list",
         lambda c: c.events.list(types=[EventType.ENTERED_GEOFENCE, "user.exited_geofence"], user_id="u1"),
         "GET",

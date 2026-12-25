@@ -7,7 +7,7 @@ import httpx
 import pytest
 import respx
 
-from mapsocket import AsyncMapSocket, MapSocketError
+from mapsocket import AsyncMapSocket, ErrorCode, MapSocketError
 
 from .conftest import KEY
 
@@ -128,3 +128,54 @@ async def test_async_fraud(aclient: AsyncMapSocket, mock: respx.MockRouter) -> N
     track = mock.post("/track").respond(200, json={"user": {"userId": "u1"}, "events": []})
     await aclient.track(user_id="u1", latitude=1, longitude=2, time_zone="Europe/Lisbon")
     assert json.loads(track.calls.last.request.content)["timeZone"] == "Europe/Lisbon"
+
+
+async def test_async_trip_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    trip = {
+        "id": "t1",
+        "externalId": "order-1041",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    created = mock.post("/trips").respond(201, json={"trip": trip, "events": []})
+    listed = mock.get("/trips").respond(200, json={"trips": [trip]})
+    events = mock.get("/events").respond(200, json={"events": []})
+    result = await aclient.trips.create(
+        external_id="order-1041",
+        user_id="driver-118",
+        external_project_id="proj-17",
+        external_task_id="task-204",
+    )
+    assert result["trip"]["externalTaskId"] == "task-204"
+    assert json.loads(created.calls.last.request.content) == {
+        "externalId": "order-1041",
+        "userId": "driver-118",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    assert await aclient.trips.list(external_project_id="proj-17", external_task_id="task-204") == [trip]
+    assert dict(listed.calls.last.request.url.params) == {
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    assert (
+        await aclient.events.list(trip_id="t1", external_project_id="proj-17", external_task_id="task-204")
+        == []
+    )
+    assert dict(events.calls.last.request.url.params) == {
+        "tripId": "t1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+
+
+async def test_async_task_taken(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    mock.post("/trips").respond(
+        409, json={"error": {"code": "task_taken", "message": 'Project "proj-17" task "task-204" is taken.'}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        await aclient.trips.create(
+            external_id="o2", user_id="u2", external_project_id="proj-17", external_task_id="task-204"
+        )
+    assert info.value.status == 409
+    assert info.value.code == ErrorCode.TASK_TAKEN

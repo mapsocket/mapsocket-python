@@ -329,7 +329,8 @@ class GeoEvent(TypedDict, total=False):
     beacon: Optional[BeaconRef]
     trip: Optional[Dict[str, Any]]
     """Trip events: the trip's ``id``, ``externalId``, ``status``, ``mode``, destination, ``eta`` and ``metadata``;
-    for a trip with stops also ``currentStopIndex`` and ``stopCount``."""
+    ``externalProjectId`` and ``externalTaskId`` when the trip has them; for a trip with stops also
+    ``currentStopIndex`` and ``stopCount``."""
     location: Optional[Point]
     accuracy: Optional[float]
     confidence: Optional[int]
@@ -478,6 +479,7 @@ class Trip(TypedDict, total=False):
     mode: TravelMode
     status: TripStatus
     externalProjectId: Optional[str]
+    """Your project id from ``trips.create``; ``None`` when the trip has none (and then so is ``externalTaskId``)."""
     externalTaskId: Optional[str]
     destinationGeofenceTag: Optional[str]
     destinationGeofenceExternalId: Optional[str]
