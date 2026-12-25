@@ -176,8 +176,9 @@ class Trips(SyncResource):
         then has ``stops`` and ``currentStopIndex``, and sends ``user.approaching_trip_stop`` and
         ``user.arrived_at_trip_stop`` as the user reaches each stop.
 
-        ``external_project_id`` and ``external_task_id``: your own project and task ids, 1-128 characters each; set
-        both or neither (default ``None``). A project + task pair can have one active trip: starting another user's
+        ``external_project_id`` and ``external_task_id`` (secret key; a publishable key gets 403
+        ``secret_key_required``): your own project and task ids, 1-128 characters each; set both or neither (default
+        ``None``). A project + task pair can have one active trip: starting another user's
         trip for it while one is still active raises 409 ``task_taken`` (completed, canceled and expired trips
         don't count). The trip and its events carry them; ``trips.list`` and ``events.list`` filter by them.
         """

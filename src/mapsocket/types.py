@@ -248,6 +248,9 @@ class GeofenceRef(TypedDict, total=False):
     id: str
     tag: str
     externalId: str
+    externalProjectId: str
+    """Only there when the geofence has a project and task id (and then so is ``externalTaskId``)."""
+    externalTaskId: str
     description: str
     metadata: Dict[str, Any]
 

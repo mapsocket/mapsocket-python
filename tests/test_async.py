@@ -179,3 +179,62 @@ async def test_async_task_taken(aclient: AsyncMapSocket, mock: respx.MockRouter)
         )
     assert info.value.status == 409
     assert info.value.code == ErrorCode.TASK_TAKEN
+
+
+async def test_async_geofence_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    zone = {
+        "id": "g1",
+        "tag": "zone",
+        "externalId": "z1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    put = mock.put("/geofences/zone/z1").respond(200, json={"geofence": zone})
+    listed = mock.get("/geofences").respond(200, json={"geofences": [zone]})
+    taken = mock.post("/geofences").respond(
+        409,
+        json={"error": {"code": "task_taken", "message": "That project and task already have a geofence."}},
+    )
+    result = await aclient.geofences.upsert(
+        "zone",
+        "z1",
+        type="circle",
+        center=(38.71, -9.14),
+        radius=100,
+        external_project_id="proj-17",
+        external_task_id="task-204",
+    )
+    assert result["externalTaskId"] == "task-204"
+    body = json.loads(put.calls.last.request.content)
+    assert (body["externalProjectId"], body["externalTaskId"]) == ("proj-17", "task-204")
+    assert await aclient.geofences.list(external_project_id="proj-17", external_task_id="task-204") == [zone]
+    assert dict(listed.calls.last.request.url.params) == {
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    with pytest.raises(MapSocketError) as info:
+        await aclient.geofences.create(
+            tag="zone",
+            external_id="z2",
+            type="circle",
+            center=(38.71, -9.14),
+            radius=100,
+            external_project_id="proj-17",
+            external_task_id="task-204",
+        )
+    assert taken.call_count == 1
+    assert info.value.code == ErrorCode.TASK_TAKEN
+
+
+async def test_async_trip_task_ids_need_a_secret_key(mock: respx.MockRouter) -> None:
+    mock.post("/trips").respond(
+        403,
+        json={"error": {"code": "secret_key_required", "message": "Project and task ids need a secret key."}},
+    )
+    async with AsyncMapSocket("pk_live_example", max_retries=0) as pk:
+        with pytest.raises(MapSocketError) as info:
+            await pk.trips.create(
+                external_id="o1", user_id="u1", external_project_id="proj-17", external_task_id="task-204"
+            )
+    assert info.value.status == 403
+    assert info.value.code == ErrorCode.SECRET_KEY_REQUIRED
