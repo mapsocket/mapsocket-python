@@ -326,7 +326,8 @@ events = client.events.list(trip_id=trip["id"])
 Your own project and task ids, 1-128 characters each, both or neither, on a geofence or a trip. Each pair can have
 one geofence, and one active trip: a pair another geofence has, or starting another user's trip for it while one is
 still active, raises 409 `task_taken` (`ErrorCode.TASK_TAKEN`; completed, canceled and expired trips don't count). On
-a trip they're secret key only (a publishable key gets 403 `secret_key_required`). Geofences and trips have
+a trip they're secret key only (a publishable key gets 403 `secret_key_required`, and can't restart a trip linked
+to a task either). Geofences and trips have
 `externalProjectId` and `externalTaskId` (`None` when not set); events and users carry them in `geofence` / `trip`
 when set. `geofences.list` and `trips.list` filter by them. In a geofence import they're CSV columns or GeoJSON
 feature properties. `events.list(trip_id=)` takes the trip's MapSocket id,
