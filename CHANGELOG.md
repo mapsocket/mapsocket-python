@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `client.datasets` (and the async client's) for hosted datasets, secret key: `list`, `create`, `get`, `update`
+  (rename or describe) and `delete` datasets; `add_column` and `drop_column`; `list_features` (one page, with `bbox`,
+  `limit` and `cursor`) and `iter_features` (every page); `get_feature`, `put_feature` and `delete_feature` by your
+  own id; `write_features` (up to 1000 upserts and deletes in one transaction); `import_file` (a path, bytes or an
+  open file, sent as the body), `get_import`, `list_imports` and `wait_for_import` (polls until done or failed); and
+  `export` as one GeoJSON FeatureCollection. `create`, `add_column` and `import_file` are retried only after 429
+  `rate_limited`; imports and exports wait at least 2 minutes per attempt. Ids and names of `.` or `..` are refused
+  in paths, and `delete_feature` deletes such an id in a batch.
+- Types `Dataset`, `DatasetColumn`, `DatasetImport`, `DatasetImportResult`, `Feature`, `FeatureInput`,
+  `FeaturePage`, `FeatureCollection`, `WriteFeaturesResult`, `FeatureId`, `BBox` and the dataset literals.
 - `EventType.UNBLOCKED` (`user.unblocked`: a block lifted through the API or dashboard, or a timed block that ran
   out) and `GeoEvent["data"]`: for `user.blocked` and `user.unblocked`, `source` (`rule`, `api`, `dashboard` or
   `expired`), `blockedUntil` and, for rule blocks, `rule`. `user.blocked` now also comes from API and dashboard blocks.

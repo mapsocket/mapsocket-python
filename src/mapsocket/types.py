@@ -8,20 +8,35 @@ declared optional (``total=False``) because the API may add fields and omit ones
 from __future__ import annotations
 
 import enum
-from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, TypedDict, Union
 
 __all__ = [
+    "BBox",
     "Beacon",
     "BeaconRef",
     "BeaconSighting",
     "Chain",
     "CheckPoint",
     "ContextResult",
+    "Dataset",
+    "DatasetColumn",
+    "DatasetColumnType",
+    "DatasetGeometryType",
+    "DatasetImport",
+    "DatasetImportMode",
+    "DatasetImportResult",
+    "DatasetImportStatus",
     "DeviceType",
     "ElevationPoint",
     "ElevationResult",
     "EventType",
     "EventVerification",
+    "Feature",
+    "FeatureCollection",
+    "FeatureGeometry",
+    "FeatureId",
+    "FeatureInput",
+    "FeaturePage",
     "FraudAttestResult",
     "FraudBlockItem",
     "FraudBlockResult",
@@ -60,6 +75,7 @@ __all__ = [
     "TripResult",
     "TripStatus",
     "WebhookEvent",
+    "WriteFeaturesResult",
 ]
 
 LatLng = Tuple[float, float]
@@ -640,3 +656,110 @@ class FraudBlockItem(_FraudBlockItemBase, total=False):
     durationMs: int
     """Block for this long; omit to block until unblocked."""
     description: str
+
+
+# ---------------------------------------------------------------- hosted datasets
+
+DatasetColumnType = Literal["text", "integer", "number", "boolean", "timestamp"]
+DatasetGeometryType = Literal["Point", "LineString", "Polygon"]
+DatasetImportMode = Literal["append", "upsert", "replace"]
+DatasetImportStatus = Literal["queued", "running", "done", "failed"]
+
+FeatureId = Union[str, int]
+"""Your id for a feature, unique in its dataset: a string of 1-128 characters (not ``.`` or ``..``), or an integer."""
+
+BBox = Tuple[float, float, float, float]
+"""``(west, south, east, north)`` in WGS84 degrees."""
+
+
+class DatasetColumn(TypedDict):
+    name: str
+    type: DatasetColumnType
+
+
+class Dataset(TypedDict, total=False):
+    id: str
+    name: str
+    """Lowercase letters, digits and ``_``; also the tile layer's name."""
+    description: Optional[str]
+    geometryType: Optional[DatasetGeometryType]
+    """``None``: mixed geometry. Polygon datasets take MultiPolygons too, and so on."""
+    columns: List[DatasetColumn]
+    featureCount: int
+    sizeBytes: int
+    """Measured every 15 minutes."""
+    bounds: Optional[List[float]]
+    """``[west, south, east, north]``, measured every 15 minutes; ``None`` while empty or not measured yet."""
+    createdAt: str
+    updatedAt: str
+
+
+class FeatureGeometry(TypedDict):
+    """Any GeoJSON geometry in WGS84, ``[longitude, latitude]`` order."""
+
+    type: str
+    coordinates: List[Any]
+
+
+class Feature(TypedDict, total=False):
+    type: Literal["Feature"]
+    id: FeatureId
+    geometry: FeatureGeometry
+    properties: Optional[Dict[str, Any]]
+    """One value per column; columns it leaves out are ``None``."""
+
+
+class _FeatureInputBase(TypedDict):
+    id: FeatureId
+    geometry: Mapping[str, Any]
+
+
+class FeatureInput(_FeatureInputBase, total=False):
+    """A feature to upsert. ``type: "Feature"`` is added for you."""
+
+    type: Literal["Feature"]
+    properties: Optional[Mapping[str, Any]]
+
+
+class FeaturePage(TypedDict, total=False):
+    type: Literal["FeatureCollection"]
+    features: List[Feature]
+    nextCursor: Optional[str]
+    """Pass as ``cursor`` for the next page; ``None`` on the last one."""
+
+
+class FeatureCollection(TypedDict, total=False):
+    """A whole dataset, from ``datasets.export``."""
+
+    type: Literal["FeatureCollection"]
+    features: List[Feature]
+
+
+class WriteFeaturesResult(TypedDict, total=False):
+    inserted: int
+    updated: int
+    deleted: int
+
+
+class DatasetImportResult(TypedDict, total=False):
+    rowsIn: int
+    inserted: int
+    updated: int
+    deleted: int
+    skipped: int
+    columnsAdded: List[str]
+
+
+class DatasetImport(TypedDict, total=False):
+    id: str
+    dataset: str
+    status: DatasetImportStatus
+    mode: DatasetImportMode
+    filename: str
+    message: Optional[str]
+    """GDAL's reason when it failed."""
+    rowsIn: Optional[int]
+    rowsWritten: Optional[int]
+    result: Optional[DatasetImportResult]
+    createdAt: str
+    finishedAt: Optional[str]
