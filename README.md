@@ -232,7 +232,7 @@ preview = client.georef.image(m["id"])  # the preview's bytes
 
 `upload()` sends multipart/form-data (`file`, `name`). The image is read into memory first, so a 429 `rate_limited`
 can be retried with the same body; it's the only error an upload is retried after, since each upload makes a new map.
-Images over 200 MB raise `payload_too_large` before anything is sent. Uploads wait at least 10 minutes per attempt,
+Images over 200 MB raise `payload_too_large` before anything is sent. Uploads wait at least 15 minutes per attempt,
 downloads 2 (`timeout=` to change it). `image()` and `download()` return the bytes, or with `to=` (a path or a binary
 file) write them as they arrive and return the byte count; a path is written as `<path>.part` and renamed when
 complete. A download is retried only before its body starts. `download()` is 404 `not_published` until the map has
@@ -272,8 +272,10 @@ while True:
 
 Each recompute is an API call and one of the project's 1,000 an hour (then 429 `rate_limited` with `retry_after`).
 Errors: 409 `not_isochrone`, `geofence_changed` or `refresh_running` (one bulk call per project at a time), 502
-`routing_unavailable` (the polygon stays). The bulk call is retried only after 429 `rate_limited`, never after a
-timeout or 5xx, since the first attempt may have recomputed (and been charged for) isochrones.
+`routing_unavailable` (the polygon stays). Both calls are retried only after 429 `rate_limited`, never after a
+timeout or 5xx, since the first attempt may have recomputed (and been charged for) isochrones. `refresh()` waits at
+least 30 seconds and `refresh_isochrones()` at least 60 (the API works for up to 20 seconds, then finishes the
+isochrone it's on); `timeout=` changes it.
 
 ### Trips with stops
 
@@ -342,8 +344,8 @@ The SDK retries up to 3 times, with exponential backoff and jitter, on:
 It never retries other 4xx responses or `monthly_quota_exceeded`. Calls that aren't safe to send twice are retried
 only after `429 rate_limited`, which the API sends before doing anything: `fraud.attest()` (its nonce is single
 use), `datasets.create()`, `datasets.add_column()` and `datasets.import_file()` (an append import sent twice would
-load the file twice), `tilesets.create()`, `georef.upload()` and `georef.publish()`, `trips.skip_stop()` and
-`geofences.refresh_isochrones()`. After a timeout, network error or 5xx the first attempt may have worked, so those
+load the file twice), `tilesets.create()`, `georef.upload()` and `georef.publish()`, `trips.skip_stop()`,
+`geofences.refresh()` and `geofences.refresh_isochrones()`. After a timeout, network error or 5xx the first attempt may have worked, so those
 are raised. A 503 `worker_unavailable` (a tileset edit saved but not applied yet) is never retried. A `Retry-After` over 60 seconds is not waited
 out; the error is raised with `retry_after` set so you can schedule the retry yourself.
 

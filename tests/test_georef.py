@@ -220,10 +220,10 @@ def test_uploads_and_downloads_wait_longer(mock: respx.MockRouter) -> None:
         c.georef.download(MAP_ID)
         c.georef.upload(PNG, timeout=5)
         c.georef.download(MAP_ID, timeout=7)
-    with MapSocket(secret_key="sk_live_example", timeout=900) as c:
+    with MapSocket(secret_key="sk_live_example", timeout=1200) as c:
         c.georef.upload(PNG)
         c.georef.download(MAP_ID)
-    assert timeouts == [600.0, 120.0, 120.0, 5, 7, 900.0, 900.0]
+    assert timeouts == [900.0, 120.0, 120.0, 5, 7, 1200, 1200]
 
 
 def test_wait_for_publish_polls_until_it_is_not_processing(

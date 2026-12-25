@@ -170,12 +170,29 @@ def _users(tag: str, external_id: str, limit: Optional[int]) -> Request:
     return Request("GET", _one(tag, external_id) + "/users", params=query({"limit": limit}), unwrap="users")
 
 
-def _refresh(tag: str, external_id: str) -> Request:
-    return Request("POST", _one(tag, external_id) + "/refresh", unwrap="geofence")
+REFRESH_TIMEOUT = 30.0
+"""``refresh()`` waits at least this long per attempt (or the client's timeout, if it's longer): the routing engine
+may take up to 15 seconds for an isochrone."""
+
+REFRESH_ISOCHRONES_TIMEOUT = 60.0
+"""``refresh_isochrones()`` waits at least this long per attempt (or the client's timeout, if it's longer): the API
+works for up to 20 seconds, then finishes the isochrone it's on (up to 15 more)."""
+
+
+def _refresh(tag: str, external_id: str, timeout: float) -> Request:
+    # Each attempt that reaches the routing engine is an API call and one of the project's hourly 1,000, and a
+    # timed-out attempt may still have recomputed it: retried only after 429 rate_limited.
+    return Request(
+        "POST", _one(tag, external_id) + "/refresh", unwrap="geofence", retry_unsafe=True, timeout=timeout
+    )
 
 
 def _refresh_isochrones(
-    tag: Optional[str], after: Optional[str], computed_before: Optional[DateLike], limit: Optional[int]
+    tag: Optional[str],
+    after: Optional[str],
+    computed_before: Optional[DateLike],
+    limit: Optional[int],
+    timeout: float,
 ) -> Request:
     body = compact(
         {
@@ -187,7 +204,7 @@ def _refresh_isochrones(
     )
     # Each isochrone it recomputes is an API call and one of the project's hourly 1,000: after a timeout or 5xx the
     # first attempt may have done them, so it's retried only after 429 rate_limited.
-    return Request("POST", "/geofences/refresh-isochrones", json=body, retry_unsafe=True)
+    return Request("POST", "/geofences/refresh-isochrones", json=body, retry_unsafe=True, timeout=timeout)
 
 
 class Geofences(SyncResource):
@@ -349,7 +366,10 @@ class Geofences(SyncResource):
         """``DELETE /v1/geofences/{tag}/{externalId}``."""
         self._t.send(Request("DELETE", _one(tag, external_id)))
 
-    def refresh(self, tag: str, external_id: str) -> Geofence:
+    def _long(self, timeout: Optional[float], floor: float) -> float:
+        return timeout if timeout is not None else max(self._t.config.timeout, floor)
+
+    def refresh(self, tag: str, external_id: str, *, timeout: Optional[float] = None) -> Geofence:
         """``POST /v1/geofences/{tag}/{externalId}/refresh``: recompute an isochrone from its stored ``center``,
         ``minutes`` and ``mode``. Only ``geometry``, ``isochroneComputedAt`` and ``updatedAt`` change; no events are
         sent (each user's next track is compared with the new area). One API call, and one of the project's 1,000
@@ -357,9 +377,11 @@ class Geofences(SyncResource):
 
         Errors: 409 ``not_isochrone`` for circles and polygons, 409 ``geofence_changed`` if it was replaced
         meanwhile, 502 ``routing_unavailable`` (the old polygon stays), 501 ``routing_not_configured``, 429
-        ``rate_limited`` with ``retry_after`` past the hourly allowance.
+        ``rate_limited`` with ``retry_after`` past the hourly allowance. Retried only after 429 ``rate_limited``: each
+        attempt is charged, and one that timed out may still have recomputed it. Waits at least 30 seconds
+        (``timeout`` to change it).
         """
-        return cast(Geofence, self._t.send(_refresh(tag, external_id)))
+        return cast(Geofence, self._t.send(_refresh(tag, external_id, self._long(timeout, REFRESH_TIMEOUT))))
 
     def refresh_isochrones(
         self,
@@ -368,6 +390,7 @@ class Geofences(SyncResource):
         after: Optional[str] = None,
         computed_before: Optional[DateLike] = None,
         limit: Optional[int] = None,
+        timeout: Optional[float] = None,
     ) -> RefreshIsochronesResult:
         """``POST /v1/geofences/refresh-isochrones``: recompute up to ``limit`` (1-25, default 25) isochrones, one
         after another, in id order after ``after``; optionally one ``tag``, and only polygons computed before
@@ -376,11 +399,13 @@ class Geofences(SyncResource):
         Returns ``refreshed``, ``failed`` (each with its ``error``; it keeps its old polygon), ``next`` (pass it as
         ``after`` while it isn't ``None``) and ``stopped`` (``rate_limited``, ``routing_unavailable`` or
         ``time_limit`` when it stopped early). 409 ``refresh_running`` while another bulk call for the project runs.
-        Retried only after 429 ``rate_limited``, never after a timeout or 5xx.
+        Retried only after 429 ``rate_limited``, never after a timeout or 5xx. Waits at least 60 seconds (``timeout``
+        to change it).
         """
-        return cast(
-            RefreshIsochronesResult, self._t.send(_refresh_isochrones(tag, after, computed_before, limit))
+        req = _refresh_isochrones(
+            tag, after, computed_before, limit, self._long(timeout, REFRESH_ISOCHRONES_TIMEOUT)
         )
+        return cast(RefreshIsochronesResult, self._t.send(req))
 
     def import_geojson(
         self,
@@ -580,8 +605,12 @@ class AsyncGeofences(AsyncResource):
     async def delete(self, tag: str, external_id: str) -> None:
         await self._t.send(Request("DELETE", _one(tag, external_id)))
 
-    async def refresh(self, tag: str, external_id: str) -> Geofence:
-        return cast(Geofence, await self._t.send(_refresh(tag, external_id)))
+    def _long(self, timeout: Optional[float], floor: float) -> float:
+        return timeout if timeout is not None else max(self._t.config.timeout, floor)
+
+    async def refresh(self, tag: str, external_id: str, *, timeout: Optional[float] = None) -> Geofence:
+        req = _refresh(tag, external_id, self._long(timeout, REFRESH_TIMEOUT))
+        return cast(Geofence, await self._t.send(req))
 
     async def refresh_isochrones(
         self,
@@ -590,11 +619,12 @@ class AsyncGeofences(AsyncResource):
         after: Optional[str] = None,
         computed_before: Optional[DateLike] = None,
         limit: Optional[int] = None,
+        timeout: Optional[float] = None,
     ) -> RefreshIsochronesResult:
-        return cast(
-            RefreshIsochronesResult,
-            await self._t.send(_refresh_isochrones(tag, after, computed_before, limit)),
+        req = _refresh_isochrones(
+            tag, after, computed_before, limit, self._long(timeout, REFRESH_ISOCHRONES_TIMEOUT)
         )
+        return cast(RefreshIsochronesResult, await self._t.send(req))
 
     async def import_geojson(
         self,

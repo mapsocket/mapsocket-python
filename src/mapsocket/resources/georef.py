@@ -30,9 +30,10 @@ __all__ = ["AsyncGeoref", "Destination", "Georef", "ImageFile"]
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 """The largest image the API takes (413 ``payload_too_large`` above it)."""
 
-UPLOAD_TIMEOUT = 600.0
-"""Uploads wait at least this long per attempt (or the client's timeout, if it's longer): the time the API gives an
-image to arrive."""
+UPLOAD_TIMEOUT = 900.0
+"""Uploads wait at least this long per attempt (or the client's timeout, if it's longer): the API waits up to a minute
+for the project's previous upload, gives the image 10 minutes to arrive, then reads it. An upload isn't retried after
+a timeout, and one that times out on the client may still make a map: check ``list()`` before uploading again."""
 
 DOWNLOAD_TIMEOUT = 120.0
 """Image and GeoTIFF downloads wait at least this long per attempt (or the client's timeout, if it's longer)."""
@@ -260,7 +261,7 @@ class Georef(SyncResource):
         with the same body), up to 200 MB: a larger one raises ``payload_too_large`` before anything is sent.
         ``name`` (at most 120 characters) defaults to the file name without its extension; ``filename`` defaults to
         the path's or open file's name, else ``image``. ``timeout`` is per attempt, default the client's timeout or
-        10 minutes, whichever is longer.
+        15 minutes, whichever is longer.
 
         Retried only after 429 ``rate_limited``: each upload makes a new map. Errors: 402 ``plan_limit`` over the
         plan's maps, 400 for anything that isn't one of those images, 503 ``busy`` while another upload to the

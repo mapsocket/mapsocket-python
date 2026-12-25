@@ -33,7 +33,8 @@ All notable changes to this project are documented here. The format follows
 - `client.elevation_profile(line=, polyline=, precision=, samples=, spacing=, units=)`: `POST /v1/elevation/profile`,
   a line as `(latitude, longitude)` pairs, a GeoJSON LineString or an encoded polyline.
 - `client.geofences.refresh(tag, external_id)` and `refresh_isochrones(tag=, after=, computed_before=, limit=)`
-  (`refreshed`, `failed`, `next`, `stopped`; retried only after 429 `rate_limited`). `Geofence["isochroneComputedAt"]`.
+  (`refreshed`, `failed`, `next`, `stopped`). Both are retried only after 429 `rate_limited`, since every attempt
+  is charged, and wait at least 30 and 60 seconds per attempt (`timeout=`). `Geofence["isochroneComputedAt"]`.
 - `client.trips.create(stops=[...])` for trips with stops (secret key), `Trip["stops"]` and `Trip["currentStopIndex"]`,
   and `client.trips.skip_stop(id, index)` (retried only after 429 `rate_limited`).
 - `EventType.APPROACHING_TRIP_STOP` and `ARRIVED_AT_TRIP_STOP` (`user.approaching_trip_stop`,

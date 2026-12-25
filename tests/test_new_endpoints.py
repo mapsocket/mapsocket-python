@@ -136,25 +136,79 @@ def test_refresh_errors_carry_their_codes(
     assert route.call_count == 1 and sleeps == []
 
 
-def test_refresh_retries_routing_failures_and_rate_limits_like_any_call(
+def test_refresh_is_retried_only_after_429(
     client: MapSocket, mock: respx.MockRouter, sleeps: List[float]
 ) -> None:
     routing = {"error": {"code": "routing_unavailable", "message": "Try again shortly."}}
+    for response in (httpx.Response(502, json=routing), httpx.Response(503, json=UNAVAILABLE)):
+        mock.reset()
+        route = mock.post("/geofences/store/a/refresh").mock(return_value=response)
+        with pytest.raises(MapSocketError) as info:
+            client.geofences.refresh("store", "a")
+        assert info.value.status == response.status_code and route.call_count == 1
+    mock.reset()
+    route = mock.post("/geofences/store/a/refresh").mock(side_effect=httpx.ReadTimeout("slow"))
+    with pytest.raises(MapSocketError) as info:
+        client.geofences.refresh("store", "a")
+    assert info.value.code == "timeout" and route.call_count == 1
+    assert sleeps == []
+
+    mock.reset()
     route = mock.post("/geofences/store/a/refresh").mock(
         side_effect=[
-            httpx.Response(502, json=routing),
             httpx.Response(429, json=RATE_LIMITED, headers={"Retry-After": "1"}),
             httpx.Response(200, json={"geofence": ISOCHRONE}),
         ]
     )
     assert client.geofences.refresh("store", "a") == ISOCHRONE
-    assert route.call_count == 3 and len(sleeps) == 2 and sleeps[1] >= 1
+    assert route.call_count == 2 and len(sleeps) == 1 and sleeps[0] >= 1
 
     # Past the project's 1,000 an hour: a Retry-After too long to wait out is raised with retry_after set.
     mock.post("/geofences/store/a/refresh").respond(429, json=RATE_LIMITED, headers={"Retry-After": "1800"})
     with pytest.raises(MapSocketError) as info:
         client.geofences.refresh("store", "a")
     assert info.value.code == ErrorCode.RATE_LIMITED and info.value.retry_after == 1800
+
+
+def test_refreshes_wait_longer_than_the_client_default(mock: respx.MockRouter) -> None:
+    timeouts: List[Any] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        if request.url.path.endswith("/refresh"):
+            return httpx.Response(200, json={"geofence": ISOCHRONE})
+        return httpx.Response(200, json={"refreshed": [], "failed": [], "next": None, "stopped": None})
+
+    mock.post("/geofences/store/a/refresh").mock(side_effect=record)
+    mock.post("/geofences/refresh-isochrones").mock(side_effect=record)
+    with MapSocket(secret_key="sk_live_example") as c:
+        c.geofences.refresh("store", "a")
+        c.geofences.refresh_isochrones()
+        c.geofences.refresh("store", "a", timeout=5)
+        c.geofences.refresh_isochrones(timeout=7)
+    with MapSocket(secret_key="sk_live_example", timeout=120) as c:
+        c.geofences.refresh("store", "a")
+        c.geofences.refresh_isochrones()
+    assert timeouts == [30.0, 60.0, 5, 7, 120, 120]
+
+
+@pytest.mark.anyio
+async def test_async_refreshes_wait_longer_and_retry_only_after_429(mock: respx.MockRouter) -> None:
+    timeouts: List[Any] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return httpx.Response(503, json=UNAVAILABLE)
+
+    single = mock.post("/geofences/store/a/refresh").mock(side_effect=record)
+    bulk = mock.post("/geofences/refresh-isochrones").mock(side_effect=record)
+    async with AsyncMapSocket(secret_key="sk_live_example") as c:
+        with pytest.raises(MapSocketError):
+            await c.geofences.refresh("store", "a")
+        with pytest.raises(MapSocketError):
+            await c.geofences.refresh_isochrones(timeout=90)
+    assert single.call_count == 1 and bulk.call_count == 1
+    assert timeouts == [30.0, 90]
 
 
 def test_refresh_isochrones_body_and_result(client: MapSocket, mock: respx.MockRouter) -> None:
