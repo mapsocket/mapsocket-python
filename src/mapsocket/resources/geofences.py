@@ -228,6 +228,8 @@ class Geofences(SyncResource):
         """``GET /v1/geofences``, newest update first. ``limit`` defaults to 100 (max 1000).
 
         ``metadata={"region": "north"}`` filters on metadata values; ``q`` searches description and externalId.
+        ``external_project_id`` / ``external_task_id``: only geofences with your project and/or task id (both together
+        find the one geofence for a task).
         """
         req = _list(
             tag,
@@ -275,6 +277,10 @@ class Geofences(SyncResource):
         ``type="circle"``: ``center`` (``(lat, lng)`` or a GeoJSON Point) or ``address``, plus ``radius`` in meters.
         ``type="polygon"``: ``geometry`` (GeoJSON Polygon or MultiPolygon).
         ``type="isochrone"``: ``center`` or ``address``, plus ``minutes`` and ``mode``.
+
+        ``external_project_id`` and ``external_task_id``: your own project and task ids, 1-128 characters each; set
+        both or neither (default ``None``). Each pair can have one geofence: a pair another geofence has raises 409
+        ``task_taken``. Events and users carry them in their geofence; ``list`` and ``events.list`` filter by them.
         """
         body = _geofence_body(
             tag=tag,

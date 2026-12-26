@@ -299,6 +299,41 @@ meters, default 100); the last one is the destination. As the user reaches each 
 `ARRIVED_AT_TRIP_STOP`); `mapsocket.types.trip_stop_data(event)` returns their `data` (`stopIndex`, `stopCount`,
 `stop`). `skip_stop()` is retried only after 429 `rate_limited`.
 
+### Project and task ids
+
+```python
+client.geofences.upsert(
+    "zones",
+    "z1",
+    type="circle",
+    center=(38.7101, -9.1405),
+    radius=150,
+    external_project_id="proj-17",
+    external_task_id="task-204",
+)
+zones = client.geofences.list(external_project_id="proj-17", external_task_id="task-204")
+
+trip = client.trips.create(  # secret key
+    external_id="order-1041",
+    user_id="courier-118",
+    external_project_id="proj-17",
+    external_task_id="task-204",
+)["trip"]
+active = client.trips.list(external_project_id="proj-17", status=["started", "approaching"])
+events = client.events.list(trip_id=trip["id"])
+```
+
+Your own project and task ids, 1-128 characters each, both or neither, on a geofence or a trip. Each pair can have
+one geofence, and one active trip: a pair another geofence has, or starting another user's trip for it while one is
+still active, raises 409 `task_taken` (`ErrorCode.TASK_TAKEN`; completed, canceled and expired trips don't count). On
+a trip they're secret key only (a publishable key gets 403 `secret_key_required`, and can't restart a trip linked
+to a task either). Geofences and trips have
+`externalProjectId` and `externalTaskId` (`None` when not set); events and users carry them in `geofence` / `trip`
+when set. `geofences.list` and `trips.list` filter by them. In a geofence import they're CSV columns or GeoJSON
+feature properties. `events.list(trip_id=)` takes the trip's MapSocket id,
+not your `external_id`; `events.list(external_project_id=, external_task_id=)` matches events at a geofence or on a
+trip with them.
+
 ### Listing
 
 List endpoints return up to `limit` items, newest first (default 100, max 1000; trips default 500). The API has

@@ -133,7 +133,10 @@ class Trips(SyncResource):
         created_before: Optional[DateLike] = None,
         limit: Optional[int] = None,
     ) -> List[Trip]:
-        """``GET /v1/trips``, newest update first. ``limit`` defaults to 500 (max 1000)."""
+        """``GET /v1/trips``, newest update first. ``limit`` defaults to 500 (max 1000).
+
+        ``external_project_id`` / ``external_task_id``: only trips with your project and/or task id.
+        """
         req = _list(
             status,
             user_id,
@@ -172,6 +175,12 @@ class Trips(SyncResource):
         GeoJSON Point, "radius": meters}`` (default 100), with optional ``externalId`` and ``metadata``. The trip
         then has ``stops`` and ``currentStopIndex``, and sends ``user.approaching_trip_stop`` and
         ``user.arrived_at_trip_stop`` as the user reaches each stop.
+
+        ``external_project_id`` and ``external_task_id`` (secret key; a publishable key gets 403
+        ``secret_key_required``): your own project and task ids, 1-128 characters each; set both or neither (default
+        ``None``). A project + task pair can have one active trip: starting another user's
+        trip for it while one is still active raises 409 ``task_taken`` (completed, canceled and expired trips
+        don't count). The trip and its events carry them; ``trips.list`` and ``events.list`` filter by them.
         """
         req = _create(
             external_id,

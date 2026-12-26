@@ -7,7 +7,7 @@ import httpx
 import pytest
 import respx
 
-from mapsocket import AsyncMapSocket, MapSocketError
+from mapsocket import AsyncMapSocket, ErrorCode, MapSocketError
 
 from .conftest import KEY
 
@@ -128,3 +128,128 @@ async def test_async_fraud(aclient: AsyncMapSocket, mock: respx.MockRouter) -> N
     track = mock.post("/track").respond(200, json={"user": {"userId": "u1"}, "events": []})
     await aclient.track(user_id="u1", latitude=1, longitude=2, time_zone="Europe/Lisbon")
     assert json.loads(track.calls.last.request.content)["timeZone"] == "Europe/Lisbon"
+
+
+async def test_async_trip_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    trip = {
+        "id": "t1",
+        "externalId": "order-1041",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    created = mock.post("/trips").respond(201, json={"trip": trip, "events": []})
+    listed = mock.get("/trips").respond(200, json={"trips": [trip]})
+    events = mock.get("/events").respond(200, json={"events": []})
+    result = await aclient.trips.create(
+        external_id="order-1041",
+        user_id="driver-118",
+        external_project_id="proj-17",
+        external_task_id="task-204",
+    )
+    assert result["trip"]["externalTaskId"] == "task-204"
+    assert json.loads(created.calls.last.request.content) == {
+        "externalId": "order-1041",
+        "userId": "driver-118",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    assert await aclient.trips.list(external_project_id="proj-17", external_task_id="task-204") == [trip]
+    assert dict(listed.calls.last.request.url.params) == {
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    assert (
+        await aclient.events.list(trip_id="t1", external_project_id="proj-17", external_task_id="task-204")
+        == []
+    )
+    assert dict(events.calls.last.request.url.params) == {
+        "tripId": "t1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+
+
+async def test_async_task_taken(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    mock.post("/trips").respond(
+        409, json={"error": {"code": "task_taken", "message": 'Project "proj-17" task "task-204" is taken.'}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        await aclient.trips.create(
+            external_id="o2", user_id="u2", external_project_id="proj-17", external_task_id="task-204"
+        )
+    assert info.value.status == 409
+    assert info.value.code == ErrorCode.TASK_TAKEN
+
+
+async def test_async_geofence_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    zone = {
+        "id": "g1",
+        "tag": "zone",
+        "externalId": "z1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    put = mock.put("/geofences/zone/z1").respond(200, json={"geofence": zone})
+    listed = mock.get("/geofences").respond(200, json={"geofences": [zone]})
+    taken = mock.post("/geofences").respond(
+        409,
+        json={"error": {"code": "task_taken", "message": "That project and task already have a geofence."}},
+    )
+    result = await aclient.geofences.upsert(
+        "zone",
+        "z1",
+        type="circle",
+        center=(38.71, -9.14),
+        radius=100,
+        external_project_id="proj-17",
+        external_task_id="task-204",
+    )
+    assert result["externalTaskId"] == "task-204"
+    body = json.loads(put.calls.last.request.content)
+    assert (body["externalProjectId"], body["externalTaskId"]) == ("proj-17", "task-204")
+    assert await aclient.geofences.list(external_project_id="proj-17", external_task_id="task-204") == [zone]
+    assert dict(listed.calls.last.request.url.params) == {
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+    }
+    with pytest.raises(MapSocketError) as info:
+        await aclient.geofences.create(
+            tag="zone",
+            external_id="z2",
+            type="circle",
+            center=(38.71, -9.14),
+            radius=100,
+            external_project_id="proj-17",
+            external_task_id="task-204",
+        )
+    assert taken.call_count == 1
+    assert info.value.code == ErrorCode.TASK_TAKEN
+
+
+async def test_async_trip_task_ids_need_a_secret_key(mock: respx.MockRouter) -> None:
+    mock.post("/trips").respond(
+        403,
+        json={"error": {"code": "secret_key_required", "message": "Project and task ids need a secret key."}},
+    )
+    async with AsyncMapSocket("pk_live_example", max_retries=0) as pk:
+        with pytest.raises(MapSocketError) as info:
+            await pk.trips.create(
+                external_id="o1", user_id="u1", external_project_id="proj-17", external_task_id="task-204"
+            )
+    assert info.value.status == 403
+    assert info.value.code == ErrorCode.SECRET_KEY_REQUIRED
+
+
+async def test_async_check_point_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    ref = {
+        "id": "g1",
+        "tag": "zone",
+        "externalId": "z1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+        "description": "",
+    }
+    mock.get("/geofences/zone/z1/check").respond(200, json={"inside": True, "distance": 0, "geofence": ref})
+    result = await aclient.geofences.check_point("zone", "z1", 41.4, 2.1)
+    assert result["geofence"]["externalProjectId"] == "proj-17"
+    assert result["geofence"]["externalTaskId"] == "task-204"

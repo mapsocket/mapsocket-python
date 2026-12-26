@@ -70,6 +70,10 @@ class Events(SyncResource):
         """``GET /v1/events``, newest first. ``limit`` defaults to 100 (max 1000).
 
         There is no cursor: to page back, pass ``created_before`` = the oldest ``createdAt`` you have.
+
+        ``trip_id``: one trip's events, by its MapSocket id (``trip["id"]``, not your ``externalId``).
+        ``external_project_id`` / ``external_task_id``: events at a geofence, or on a trip, with your project and/or
+        task id.
         """
         req = _list(
             types,
