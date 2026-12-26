@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Added
 
 - `client.datasets` (and the async client's) for hosted datasets, secret key: `list`, `create`, `get`, `update`
