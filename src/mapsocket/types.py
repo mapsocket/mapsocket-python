@@ -633,6 +633,8 @@ class GeofenceCheckResult(TypedDict, total=False):
     distance: float
     """Meters to the geofence's edge (0 inside)."""
     geofence: GeofenceRef
+    """``id``, ``tag``, ``externalId``, ``description``, and ``externalProjectId`` / ``externalTaskId`` only when the
+    geofence has them (as the batch check's references)."""
 
 
 class ImportResult(TypedDict, total=False):

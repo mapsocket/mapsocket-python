@@ -41,7 +41,8 @@ All notable changes to this project are documented here. The format follows
   events, and the `trips.list` filters), for geofences' (on `geofences.create` / `upsert`, `Geofence`, and the
   `geofences.list` filters), and for `events.list(trip_id=, external_project_id=, external_task_id=)`, which the
   client already sent. On `trips.create` they're secret key only: a publishable key gets 403 `secret_key_required`.
-- `GeofenceRef.externalProjectId` / `externalTaskId`: there when the geofence has them.
+- `GeofenceRef.externalProjectId` / `externalTaskId`: there when the geofence has them, including in
+  `geofences.check_point`'s `GeofenceCheckResult.geofence`.
 - `client.trips.create(stops=[...])` for trips with stops (secret key), `Trip["stops"]` and `Trip["currentStopIndex"]`,
   and `client.trips.skip_stop(id, index)` (retried only after 429 `rate_limited`).
 - `EventType.APPROACHING_TRIP_STOP` and `ARRIVED_AT_TRIP_STOP` (`user.approaching_trip_stop`,

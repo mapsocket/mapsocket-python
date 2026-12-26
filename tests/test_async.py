@@ -238,3 +238,18 @@ async def test_async_trip_task_ids_need_a_secret_key(mock: respx.MockRouter) -> 
             )
     assert info.value.status == 403
     assert info.value.code == ErrorCode.SECRET_KEY_REQUIRED
+
+
+async def test_async_check_point_task_ids(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    ref = {
+        "id": "g1",
+        "tag": "zone",
+        "externalId": "z1",
+        "externalProjectId": "proj-17",
+        "externalTaskId": "task-204",
+        "description": "",
+    }
+    mock.get("/geofences/zone/z1/check").respond(200, json={"inside": True, "distance": 0, "geofence": ref})
+    result = await aclient.geofences.check_point("zone", "z1", 41.4, 2.1)
+    assert result["geofence"]["externalProjectId"] == "proj-17"
+    assert result["geofence"]["externalTaskId"] == "task-204"
