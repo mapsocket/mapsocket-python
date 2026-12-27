@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Added
+
+- Dataset `tiles`: `datasets.create(tiles=True)` and `datasets.update(name, tiles=True/False)` turn a dataset's own
+  live vector tiles on or off (off by default; once on, any key of the project reads every column through them).
+  `Dataset` gains `tiles`, `featuresUrl`, `tilesStatus` (`off`, `live` or `quarantined`), `tilesStatusReason`,
+  `tilesQuarantinedUntil`, and `tileJsonUrl`, `tileUrl` and `eventsUrl` (`None` while tiles are off).
+- Feature queries: `datasets.list_features` and `iter_features` take `filter` (one `column:op:value` string or a list,
+  up to 10, sent as repeated `filter` parameters) and `properties` (only those columns; `[]` for none), and
+  `list_features` takes `count=True` (adds `count` and `countCapped`; `limit=0` returns the count alone).
+  `datasets.export` takes `bbox`, `filter` and `properties` too.
+- `datasets.patch_feature(name, id, properties=, geometry=)`: `PATCH /v1/datasets/{name}/features/{id}`, which sets
+  the properties it names (`None` clears one), keeps the rest, and replaces the geometry if given.
+- `datasets.write_features(patch=[...])`: patches alongside upserts and deletes in one batch. Type `FeaturePatch`.
+- `Tileset["tilesStatus"]` (`live`, `quarantined` or `None`), `tilesStatusReason` and `tilesQuarantinedUntil`.
+- `TrackedUser["recordedAt"]`: when the stored location was recorded (`lastSeenAt` is when the API heard from the
+  user).
+- `ErrorCode` members `HOSTED_DATASETS_UNAVAILABLE`, `DATASET_EXISTS`, `INVALID_DATASET`, `INVALID_FEATURE`,
+  `INVALID_FILTER`, `INVALID_PROPERTIES`, `FILTER_TOO_BROAD` and `READS_BUSY` (503, retried).
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

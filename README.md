@@ -91,14 +91,14 @@ asyncio.run(main())
 | `client.fraud.list_signals(user_id=, code=, since=, before=, limit=)` | `GET /v1/fraud/signals` |
 | `client.fraud.challenge(platform=, user_id=, device_id=)` (either key; paid plans) | `POST /v1/fraud/challenge` |
 | `client.fraud.attest(platform=, user_id=, device_id=, nonce=, token=, key_id=, attestation=, assertion=)` (either key; paid plans) | `POST /v1/fraud/attest` |
-| `client.datasets.list / create / get / update / delete` | `/v1/datasets`, `/v1/datasets/{name}` |
+| `client.datasets.list / create / get / update / delete` (`create`/`update(tiles=)` turns its own tiles on or off) | `/v1/datasets`, `/v1/datasets/{name}` |
 | `client.datasets.add_column(name, name=, type=)` / `drop_column(name, column)` | `/v1/datasets/{name}/columns…` |
-| `client.datasets.list_features(name, bbox=, limit=, cursor=)` / `iter_features(name, bbox=, limit=)` (every page) | `GET /v1/datasets/{name}/features` |
-| `client.datasets.get_feature(name, id)` / `put_feature(name, id, geometry=, properties=)` / `delete_feature(name, id)` | `/v1/datasets/{name}/features/{id}` |
-| `client.datasets.write_features(name, upsert=, delete=)` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
+| `client.datasets.list_features(name, bbox=, filter=, properties=, limit=, cursor=, count=)` / `iter_features(name, bbox=, filter=, properties=, limit=)` (every page) | `GET /v1/datasets/{name}/features` |
+| `client.datasets.get_feature(name, id)` / `put_feature(name, id, geometry=, properties=)` / `patch_feature(name, id, geometry=, properties=)` / `delete_feature(name, id)` | `/v1/datasets/{name}/features/{id}` |
+| `client.datasets.write_features(name, upsert=, patch=, delete=)` (up to 1000, one transaction) | `POST /v1/datasets/{name}/features` |
 | `client.datasets.import_file(name, file, filename=, mode=, id_property=, layer=, auto_columns=)` | `POST /v1/datasets/{name}/import` |
 | `client.datasets.get_import(name, id)` / `list_imports(name)` / `wait_for_import(name, id)` | `/v1/datasets/{name}/imports…` |
-| `client.datasets.export(name)` | `GET /v1/datasets/{name}/export` |
+| `client.datasets.export(name, bbox=, filter=, properties=)` | `GET /v1/datasets/{name}/export` |
 | `client.tilesets.list / create / get / update / delete / deploy` | `/v1/tilesets`, `/v1/tilesets/{name}`, `/v1/tilesets/{name}/deploy` |
 | `client.georef.list / upload / get / update / delete` | `/v1/georef/maps`, `/v1/georef/maps/{id}` |
 | `client.georef.publish(id)` / `wait_for_publish(id)` (polls until ready or failed) | `POST /v1/georef/maps/{id}/publish`, `GET /v1/georef/maps/{id}` |
@@ -158,8 +158,11 @@ client.datasets.write_features(
         }
     ],
 )
-for store in client.datasets.iter_features("stores", bbox=(2, 48, 3, 49)):
+client.datasets.patch_feature("stores", "store-17", properties={"status": "closed"})  # the rest is kept
+for store in client.datasets.iter_features("stores", bbox=(2, 48, 3, 49), filter="status:eq:open"):
     print(store["id"])
+page = client.datasets.list_features("stores", filter=["status:eq:open"], count=True, limit=0)
+print(page["count"])  # up to 100,000 (countCapped says when it stopped there)
 
 job = client.datasets.import_file("stores", "shops.csv", id_property="name")  # a path, bytes or an open file
 job = client.datasets.wait_for_import("stores", job)  # polls until "done" or "failed"
@@ -172,7 +175,25 @@ the API what it is by its extension (`.geojson`, `.json`, `.csv`, `.gpkg`, `.zip
 and `export` wait at least 2 minutes per attempt (`timeout=` to change it). `wait_for_import` polls every 2 seconds
 for up to 10 minutes (`interval=`, `timeout=`); it returns a failed import rather than raising, so check `status`.
 
-`write_features` takes up to 1000 upserts and deletes together, in one transaction. Ids and names of `.` or `..`
+Feature reads (`list_features`, `iter_features`) and `export` take the same `bbox`, `filter` and `properties`. A
+`filter` is `column:op:value` on a declared column, or a list of them (at most 10, all apply). Ops: `eq`, `ne` (also
+matches features with no value), `lt`, `lte`, `gt`, `gte`, `in` (a comma list of at most 100; `\,` is a comma inside
+a value, `\\` a backslash), `prefix` and `contains` (text columns, case-insensitive), and `isnull` / `notnull` (no
+value). Values are typed by the column: `true`/`false` for booleans, ISO 8601 for timestamps. A bad filter is 400
+`invalid_filter`. `properties=["name", "status"]` returns only those columns (`[]` for none; an unknown one is 400
+`invalid_properties`). `count=True` adds `count` and `countCapped` to a page; `limit=0` with it returns only the
+count. A filtered read that runs too long is 400 `filter_too_broad`; while too many run at once, 503 `reads_busy`,
+which the SDK retries.
+
+A dataset can serve its own live vector tiles, with no tileset: `create(..., tiles=True)` or `update(name,
+tiles=True)` fills in `tileJsonUrl`, `tileUrl` and `eventsUrl` (`None` while off, the default). Once on, any key of
+the project, publishable keys in browsers too, reads every column and feature id through them; a tileset is the way
+to serve only some columns. `tilesStatus` is `off`, `live` or `quarantined` (paused after crashes of the tile server,
+with `tilesStatusReason` and `tilesQuarantinedUntil`). Every dataset also has `featuresUrl`, its GeoJSON endpoint.
+
+`write_features` takes up to 1000 upserts, patches and deletes together, in one transaction. A patch,
+`{"id": ..., "properties"?: ..., "geometry"?: ...}`, changes a feature that's there as `patch_feature` does: the
+properties it names are set (`None` clears one), the rest kept. Patching an id that isn't there is 404 `not_found`. Ids and names of `.` or `..`
 are refused with `invalid_request` before anything is sent (URLs resolve them, escaped or not, so the request would
 reach another endpoint); `delete_feature` deletes such an id in a batch instead. Everything else in a path is
 percent-encoded.
@@ -205,7 +226,9 @@ except MapSocketError as err:
 A layer is `{"dataset", "properties"?, "minZoom"?, "maxZoom"?, "simplifyTolerance"?, "derivedPoints"?}`; leave out
 `properties` for every column, or send `[]` for none. New layers reach a running tileset by restarting its worker; if
 that can't happen yet the change is saved and `update()` raises 503 `worker_unavailable`, which isn't retried. A taken
-name is 409 `conflict`; over the plan's tilesets or layers, 402 `plan_limit`.
+name is 409 `conflict`; over the plan's tilesets or layers, 402 `plan_limit`. A tileset's `tilesStatus` is `live`,
+`quarantined` (its tiles paused after crashes of the tile server, with `tilesStatusReason` and
+`tilesQuarantinedUntil`), or `None` while it isn't live (see `status`).
 
 ### Georeferenced maps
 
@@ -355,15 +378,15 @@ except MapSocketError as err:
 
 | `status` | `code` (examples) |
 |---|---|
-| 400 | `invalid_input`, `bad_request` |
+| 400 | `invalid_input`, `bad_request`, `invalid_filter`, `invalid_properties`, `filter_too_broad`, `invalid_feature` |
 | 401 | `invalid_key` |
 | 402 | `plan_limit` |
-| 403 | `secret_key_required`, `origin_not_allowed` |
+| 403 | `secret_key_required`, `origin_not_allowed`, `hosted_datasets_unavailable` |
 | 404 | `not_found`, `not_published` |
-| 409 | `conflict`, `dataset_in_use`, `not_isochrone`, `geofence_changed`, `refresh_running`, `trip_changed` |
+| 409 | `conflict`, `dataset_exists`, `dataset_in_use`, `not_isochrone`, `geofence_changed`, `refresh_running`, `trip_changed` |
 | 413 | `payload_too_large` |
 | 429 | `rate_limited` (with `retry_after`), `monthly_quota_exceeded` |
-| 502 / 503 | `routing_unavailable`, `worker_unavailable`, `busy` |
+| 502 / 503 | `routing_unavailable`, `worker_unavailable`, `busy`, `reads_busy` |
 | 0 | `network_error`, `timeout` (no response arrived), `invalid_request` and `payload_too_large` (refused by the SDK) |
 
 `mapsocket.ErrorCode` lists the known codes as a `str` enum: `err.code == ErrorCode.WORKER_UNAVAILABLE`.

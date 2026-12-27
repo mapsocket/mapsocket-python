@@ -11,7 +11,8 @@ import httpx
 import pytest
 import respx
 
-from mapsocket import AsyncMapSocket, MapSocket, MapSocketError
+from mapsocket import AsyncMapSocket, ErrorCode, MapSocket, MapSocketError
+from mapsocket.types import Dataset
 
 RATE_LIMITED = {"error": {"code": "rate_limited", "message": "Too many requests for this key. Retry in 0s."}}
 UNAVAILABLE = {"error": {"code": "unavailable", "message": "Try again"}}
@@ -466,3 +467,236 @@ async def test_async_create_and_import_are_not_retried_after_503(
     assert created.call_count == 1
     assert upload.call_count == 2
     assert len(sleeps) == 1
+
+
+# ---------------------------------------------------------------- tiles, feature queries and patches
+
+TILED: Dataset = {
+    "id": "d1",
+    "name": "stores",
+    "columns": [{"name": "status", "type": "text"}],
+    "featuresUrl": "https://api.mapsocket.com/v1/datasets/stores/features",
+    "tiles": True,
+    "tilesStatus": "live",
+    "tilesStatusReason": None,
+    "tilesQuarantinedUntil": None,
+    "tileJsonUrl": "https://tiles.mapsocket.com/t/ana/maps/datasets/stores.json",
+    "tileUrl": "https://tiles.mapsocket.com/t/ana/maps/datasets/stores/{z}/{x}/{y}.pbf",
+    "eventsUrl": "https://tiles.mapsocket.com/t/ana/maps/datasets/stores/events",
+}
+
+
+def test_create_and_update_send_tiles_only_when_given(client: MapSocket, mock: respx.MockRouter) -> None:
+    created = mock.post("/datasets").respond(201, json={"dataset": TILED})
+    patched = mock.patch("/datasets/stores").respond(200, json={"dataset": TILED})
+
+    dataset = client.datasets.create(name="stores", tiles=True)
+    assert body(created) == {"name": "stores", "tiles": True}
+    assert dataset["tiles"] is True and dataset["tilesStatus"] == "live"
+    assert dataset["tileJsonUrl"] == TILED["tileJsonUrl"]
+    client.datasets.create(name="stores")
+    assert body(created) == {"name": "stores"}
+
+    client.datasets.update("stores", tiles=False)
+    assert body(patched) == {"tiles": False}
+    client.datasets.update("stores", description="Shops")
+    assert body(patched) == {"description": "Shops"}
+
+
+def test_list_features_sends_filters_properties_and_count(client: MapSocket, mock: respx.MockRouter) -> None:
+    page: Dict[str, Any] = {"features": [], "nextCursor": None, "count": 3, "countCapped": False}
+    route = mock.get("/datasets/stores/features").respond(200, json=page)
+
+    result = client.datasets.list_features(
+        "stores",
+        bbox=(2, 48, 5, 49),
+        filter=["status:eq:open", "opened:gte:2026-01-01T00:00:00Z"],
+        properties=["name", "status"],
+        limit=0,
+        count=True,
+    )
+    assert result["count"] == 3 and result["countCapped"] is False
+    params = route.calls.last.request.url.params
+    assert params.get_list("filter") == ["status:eq:open", "opened:gte:2026-01-01T00:00:00Z"]
+    assert params["bbox"] == "2,48,5,49"
+    assert params["properties"] == "name,status"
+    assert params["limit"] == "0"
+    assert params["count"] == "true"
+    assert "cursor" not in params
+
+
+def test_list_features_takes_one_filter_and_no_properties(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.get("/datasets/stores/features").respond(200, json={"features": [], "nextCursor": None})
+
+    client.datasets.list_features("stores", filter="name:in:a\\,b,c", properties=[])
+    params = route.calls.last.request.url.params
+    assert params.get_list("filter") == ["name:in:a\\,b,c"]
+    assert params["properties"] == ""
+    assert "count" not in params
+
+    client.datasets.list_features("stores", filter=[], properties="name")
+    params = route.calls.last.request.url.params
+    assert "filter" not in params
+    assert params["properties"] == "name"
+
+
+def test_iter_features_keeps_its_filters_on_every_page(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.get("/datasets/stores/features").mock(
+        side_effect=[
+            httpx.Response(200, json={"features": [feature("a")], "nextCursor": "1"}),
+            httpx.Response(200, json={"features": [feature("b")], "nextCursor": None}),
+        ]
+    )
+    ids = [
+        f["id"]
+        for f in client.datasets.iter_features(
+            "stores", filter=["status:eq:open", "rating:notnull"], properties=["status"]
+        )
+    ]
+    assert ids == ["a", "b"]
+    for call in route.calls:
+        assert call.request.url.params.get_list("filter") == ["status:eq:open", "rating:notnull"]
+        assert call.request.url.params["properties"] == "status"
+    assert route.calls[1].request.url.params["cursor"] == "1"
+
+
+def test_patch_feature_sends_only_what_changes(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.patch("/datasets/stores/features/a%2Fb").respond(200, json=feature("a/b"))
+
+    assert client.datasets.patch_feature("stores", "a/b", properties={"status": None}) == feature("a/b")
+    assert body(route) == {"properties": {"status": None}}
+    assert route.calls.last.request.url.raw_path == b"/v1/datasets/stores/features/a%2Fb"
+
+    client.datasets.patch_feature("stores", "a/b", geometry=POINT)
+    assert body(route) == {"geometry": POINT}
+    client.datasets.patch_feature("stores", "a/b", geometry=POINT, properties={"status": "open"})
+    assert body(route) == {"geometry": POINT, "properties": {"status": "open"}}
+
+
+def test_patch_feature_of_a_missing_feature_raises_not_found(
+    client: MapSocket, mock: respx.MockRouter
+) -> None:
+    mock.patch("/datasets/stores/features/nope").respond(
+        404, json={"error": {"code": "not_found", "message": "Feature not found"}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        client.datasets.patch_feature("stores", "nope", properties={"status": "open"})
+    assert info.value.status == 404 and info.value.code == "not_found"
+
+
+@pytest.mark.parametrize("bad", [".", ".."])
+def test_patch_feature_refuses_dot_ids(client: MapSocket, mock: respx.MockRouter, bad: str) -> None:
+    with pytest.raises(MapSocketError) as info:
+        client.datasets.patch_feature("stores", bad, properties={"status": "open"})
+    assert info.value.code == "invalid_request"
+    assert len(mock.calls) == 0
+
+
+def test_write_features_sends_patches_with_upserts_and_deletes(
+    client: MapSocket, mock: respx.MockRouter
+) -> None:
+    route = mock.post("/datasets/stores/features").respond(
+        200, json={"inserted": 1, "updated": 1, "deleted": 1}
+    )
+    bare = {"id": "a", "geometry": POINT, "properties": {"status": "open"}}
+    client.datasets.write_features(
+        "stores",
+        upsert=[bare],  # type: ignore[list-item]
+        patch=[{"id": 7, "properties": {"status": "closed"}}, {"id": "b", "geometry": POINT}],
+        delete=["c"],
+    )
+    assert body(route) == {
+        "upsert": [feature("a")],
+        "patch": [{"id": 7, "properties": {"status": "closed"}}, {"id": "b", "geometry": POINT}],
+        "delete": ["c"],
+    }
+    client.datasets.write_features("stores", patch=[{"id": "a", "properties": {"status": None}}])
+    assert body(route) == {"patch": [{"id": "a", "properties": {"status": None}}]}
+
+
+def test_export_sends_bbox_filters_and_properties(client: MapSocket, mock: respx.MockRouter) -> None:
+    route = mock.get("/datasets/stores/export").respond(
+        200, json={"type": "FeatureCollection", "features": []}
+    )
+
+    client.datasets.export("stores", bbox=[2, 48, 5, 49], filter=["status:eq:open"], properties=["status"])
+    params = route.calls.last.request.url.params
+    assert params["bbox"] == "2,48,5,49"
+    assert params.get_list("filter") == ["status:eq:open"]
+    assert params["properties"] == "status"
+
+    client.datasets.export("stores")
+    assert route.calls.last.request.url.query == b""
+
+
+def test_feature_query_errors_raise_with_the_api_code(client: MapSocket, mock: respx.MockRouter) -> None:
+    mock.get("/datasets/stores/features").respond(
+        400,
+        json={
+            "error": {"code": "invalid_filter", "message": 'filter: "nope" isn\'t a column of this dataset'}
+        },
+    )
+    mock.get("/datasets/stores/export").respond(
+        400, json={"error": {"code": "filter_too_broad", "message": "This read took too long"}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        client.datasets.list_features("stores", filter="nope:eq:1")
+    assert info.value.status == 400 and info.value.code == ErrorCode.INVALID_FILTER
+    with pytest.raises(MapSocketError) as info:
+        client.datasets.export("stores", filter="name:contains:a")
+    assert info.value.code == ErrorCode.FILTER_TOO_BROAD
+
+
+def test_reads_busy_is_retried(client: MapSocket, mock: respx.MockRouter, sleeps: List[float]) -> None:
+    busy = {"error": {"code": "reads_busy", "message": "Too many filtered reads are running right now."}}
+    route = mock.get("/datasets/stores/features").mock(
+        side_effect=[
+            httpx.Response(503, json=busy, headers={"Retry-After": "1"}),
+            httpx.Response(200, json={"features": [], "nextCursor": None, "count": 0, "countCapped": False}),
+        ]
+    )
+    assert client.datasets.list_features("stores", filter="status:eq:open", count=True)["count"] == 0
+    assert route.call_count == 2
+    assert len(sleeps) == 1 and sleeps[0] >= 1
+
+
+@pytest.mark.anyio
+async def test_async_tiles_queries_and_patches(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    created = mock.post("/datasets").respond(201, json={"dataset": TILED})
+    patched = mock.patch("/datasets/stores").respond(200, json={"dataset": {**TILED, "tiles": False}})
+    pages = mock.get("/datasets/stores/features").mock(
+        side_effect=[
+            httpx.Response(200, json={"features": [], "nextCursor": None, "count": 2, "countCapped": False}),
+            httpx.Response(200, json={"features": [feature("a")], "nextCursor": "1"}),
+            httpx.Response(200, json={"features": [feature("b")], "nextCursor": None}),
+        ]
+    )
+    one = mock.patch("/datasets/stores/features/a").respond(200, json=feature("a"))
+    batch = mock.post("/datasets/stores/features").respond(
+        200, json={"inserted": 0, "updated": 1, "deleted": 0}
+    )
+    export = mock.get("/datasets/stores/export").respond(
+        200, json={"type": "FeatureCollection", "features": []}
+    )
+
+    ds = aclient.datasets
+    assert (await ds.create(name="stores", tiles=True))["tilesStatus"] == "live"
+    assert body(created) == {"name": "stores", "tiles": True}
+    assert (await ds.update("stores", tiles=False))["tiles"] is False
+    assert body(patched) == {"tiles": False}
+    page = await ds.list_features("stores", filter=["status:eq:open"], properties=[], limit=0, count=True)
+    assert page["count"] == 2
+    assert pages.calls.last.request.url.params.get_list("filter") == ["status:eq:open"]
+    assert pages.calls.last.request.url.params["properties"] == ""
+    assert [f["id"] async for f in ds.iter_features("stores", filter="status:eq:open")] == ["a", "b"]
+    assert pages.calls.last.request.url.params.get_list("filter") == ["status:eq:open"]
+    assert (await ds.patch_feature("stores", "a", properties={"status": "closed"}))["id"] == "a"
+    assert body(one) == {"properties": {"status": "closed"}}
+    assert (await ds.write_features("stores", patch=[{"id": "a", "geometry": POINT}]))["updated"] == 1
+    assert body(batch) == {"patch": [{"id": "a", "geometry": POINT}]}
+    await ds.export("stores", bbox=(2, 48, 5, 49), filter="status:eq:open", properties=["status"])
+    assert dict(export.calls.last.request.url.params) == {
+        "bbox": "2,48,5,49",
+        "filter": "status:eq:open",
+        "properties": "status",
+    }

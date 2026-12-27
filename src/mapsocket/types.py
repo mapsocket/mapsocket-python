@@ -28,6 +28,7 @@ __all__ = [
     "DatasetImportMode",
     "DatasetImportResult",
     "DatasetImportStatus",
+    "DatasetTilesStatus",
     "DerivedPoints",
     "DeviceType",
     "ElevationPoint",
@@ -43,6 +44,7 @@ __all__ = [
     "FeatureId",
     "FeatureInput",
     "FeaturePage",
+    "FeaturePatch",
     "FraudAttestResult",
     "FraudBlockItem",
     "FraudBlockResult",
@@ -87,6 +89,7 @@ __all__ = [
     "TilesetCreateResult",
     "TilesetLayer",
     "TilesetStatus",
+    "TilesetTilesStatus",
     "TrackResult",
     "TrackedUser",
     "TravelMode",
@@ -454,6 +457,10 @@ class TrackedUser(TypedDict, total=False):
     trip: Optional[Trip]
     metadata: Optional[Dict[str, Any]]
     lastSeenAt: str
+    """When the API last heard from the user (server time)."""
+    recordedAt: Optional[str]
+    """When the stored location was recorded: the fix's ``recordedAt`` (the time it arrived when it had none).
+    ``None`` for a location stored before the API kept it; ``lastSeenAt`` held that time then."""
     updatedAt: str
     createdAt: str
     distance: float
@@ -780,10 +787,32 @@ class DatasetColumn(TypedDict):
     type: DatasetColumnType
 
 
+DatasetTilesStatus = Literal["off", "live", "quarantined"]
+"""A dataset's own tiles: ``off`` while ``tiles`` is off, ``live``, or ``quarantined`` while they're paused after
+crashes of the tile server (they answer 503 ``source_quarantined`` until ``tilesQuarantinedUntil``)."""
+
+
 class Dataset(TypedDict, total=False):
     id: str
     name: str
     """Lowercase letters, digits and ``_``; also the tile layer's name."""
+    featuresUrl: str
+    """This dataset's GeoJSON endpoint, ``.../v1/datasets/{name}/features`` (secret key)."""
+    tiles: bool
+    """Whether the dataset serves its own live vector tiles (off by default). Once on, any key of the project,
+    publishable keys in browsers too, reads every column and feature id through them; a tileset serves only some
+    columns."""
+    tilesStatus: DatasetTilesStatus
+    tilesStatusReason: Optional[str]
+    """Why its tiles are quarantined, and until when; ``None`` otherwise."""
+    tilesQuarantinedUntil: Optional[str]
+    """ISO 8601 time the quarantine lifts; ``None`` unless ``tilesStatus`` is ``quarantined``."""
+    tileJsonUrl: Optional[str]
+    """Its own tiles' TileJSON (give a map this with a publishable key); ``None`` while ``tiles`` is off."""
+    tileUrl: Optional[str]
+    """``.../{z}/{x}/{y}.pbf``: one layer named after the dataset; ``None`` while ``tiles`` is off."""
+    eventsUrl: Optional[str]
+    """Its tiles' live update stream (server-sent events); ``None`` while ``tiles`` is off."""
     description: Optional[str]
     geometryType: Optional[DatasetGeometryType]
     """``None``: mixed geometry. Polygon datasets take MultiPolygons too, and so on."""
@@ -824,15 +853,32 @@ class FeatureInput(_FeatureInputBase, total=False):
     properties: Optional[Mapping[str, Any]]
 
 
+class _FeaturePatchBase(TypedDict):
+    id: FeatureId
+
+
+class FeaturePatch(_FeaturePatchBase, total=False):
+    """A change to a feature that's there (``write_features(patch=...)``): the properties it names are set (``None``
+    clears one) and the rest kept; a ``geometry`` replaces the one there (it can't be removed)."""
+
+    type: Literal["Feature"]
+    geometry: Mapping[str, Any]
+    properties: Mapping[str, Any]
+
+
 class FeaturePage(TypedDict, total=False):
     type: Literal["FeatureCollection"]
     features: List[Feature]
     nextCursor: Optional[str]
     """Pass as ``cursor`` for the next page; ``None`` on the last one."""
+    count: int
+    """With ``count=True``: the features the bbox and filters match, whatever the cursor; at most 100,000."""
+    countCapped: bool
+    """With ``count=True``: the count stopped at 100,000, so there are at least that many."""
 
 
 class FeatureCollection(TypedDict, total=False):
-    """A whole dataset, from ``datasets.export``."""
+    """A whole dataset (or what the export's bbox and filters match), from ``datasets.export``."""
 
     type: Literal["FeatureCollection"]
     features: List[Feature]
@@ -953,6 +999,7 @@ class TripStopInput(TypedDict, total=False):
 
 DerivedPoints = Literal["centroid", "point_on_surface"]
 TilesetStatus = Literal["draft", "provisioning", "building", "live", "paused", "failed"]
+TilesetTilesStatus = Literal["live", "quarantined"]
 
 
 class _HostedLayerInputBase(TypedDict):
@@ -1003,6 +1050,13 @@ class Tileset(TypedDict, total=False):
     """Give a map this with a publishable key (``?key=pk_live_…``)."""
     tileUrl: str
     eventsUrl: str
+    tilesStatus: Optional[TilesetTilesStatus]
+    """``live`` while it serves, ``quarantined`` while its tiles are paused after crashes of the tile server, ``None``
+    while it isn't live (see ``status``)."""
+    tilesStatusReason: Optional[str]
+    """Why its tiles are quarantined, and until when; ``None`` otherwise."""
+    tilesQuarantinedUntil: Optional[str]
+    """ISO 8601 time the quarantine lifts; ``None`` unless ``tilesStatus`` is ``quarantined``."""
     lastUpdateAt: Optional[str]
     createdAt: str
 

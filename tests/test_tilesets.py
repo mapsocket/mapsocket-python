@@ -10,6 +10,7 @@ import pytest
 import respx
 
 from mapsocket import AsyncMapSocket, ErrorCode, MapSocket, MapSocketError
+from mapsocket.types import Tileset
 
 RATE_LIMITED = {"error": {"code": "rate_limited", "message": "Too many requests for this key. Retry in 0s."}}
 UNAVAILABLE = {"error": {"code": "unavailable", "message": "Try again"}}
@@ -43,6 +44,9 @@ TILESET = {
     "tileJsonUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live.json",
     "tileUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live/{z}/{x}/{y}.pbf",
     "eventsUrl": "https://tiles.mapsocket.com/t/acme/web/stores-live/events",
+    "tilesStatus": "live",
+    "tilesStatusReason": None,
+    "tilesQuarantinedUntil": None,
     "lastUpdateAt": None,
     "createdAt": "2026-12-25T10:00:00.000Z",
 }
@@ -193,3 +197,19 @@ async def test_async_tilesets(aclient: AsyncMapSocket, mock: respx.MockRouter, s
     assert info.value.code == "worker_unavailable" and not_applied.call_count == 1 and sleeps == []
     assert await aclient.tilesets.deploy("t") == TILESET
     await aclient.tilesets.delete("t")
+
+
+def test_a_quarantined_tileset_says_why_and_until_when(client: MapSocket, mock: respx.MockRouter) -> None:
+    quarantined: Tileset = {
+        "id": "s1",
+        "name": "stores-live",
+        "status": "live",
+        "tilesStatus": "quarantined",
+        "tilesStatusReason": "The tile server crashed repeatedly while serving this tileset's tiles.",
+        "tilesQuarantinedUntil": "2026-12-27T12:00:00.000Z",
+    }
+    mock.get("/tilesets/stores-live").respond(200, json={"tileset": quarantined})
+    tileset = client.tilesets.get("stores-live")
+    assert tileset["tilesStatus"] == "quarantined"
+    assert tileset["tilesQuarantinedUntil"] == "2026-12-27T12:00:00.000Z"
+    assert tileset["tilesStatusReason"]
