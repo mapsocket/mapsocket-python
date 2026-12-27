@@ -32,17 +32,21 @@ from ..types import (
     FeatureId,
     FeatureInput,
     FeaturePage,
+    FeaturePatch,
     WriteFeaturesResult,
 )
 from ._base import AsyncResource, SyncResource
 
-__all__ = ["AsyncDatasets", "Datasets", "ImportFile"]
+__all__ = ["AsyncDatasets", "Datasets", "FeatureFilter", "ImportFile"]
 
 LONG_TIMEOUT = 120.0
 """Uploads and exports wait at least this long per attempt (or the client's timeout, if it's longer)."""
 
 ImportFile = Union[str, "os.PathLike[str]", bytes, bytearray, memoryview, IO[bytes], IO[str]]
 """A path to the file, its bytes, or an open file (binary, or text sent as UTF-8)."""
+
+FeatureFilter = Union[str, Sequence[str]]
+"""One ``column:op:value`` filter, or several (all apply): ``["status:eq:open", "rating:gte:4"]``."""
 
 _FINISHED = ("done", "failed")
 
@@ -60,6 +64,7 @@ def _create(
     geometry_type: Union[DatasetGeometryType, NotGiven],
     description: Union[str, NotGiven],
     columns: Union[Sequence[DatasetColumn], NotGiven],
+    tiles: Union[bool, NotGiven],
 ) -> Request:
     body = compact(
         {
@@ -67,14 +72,20 @@ def _create(
             "geometryType": geometry_type,
             "description": description,
             "columns": [dict(c) for c in columns] if not isinstance(columns, NotGiven) else columns,
+            "tiles": tiles,
         }
     )
     # A create sent twice would answer 409 for a dataset the first attempt made.
     return Request("POST", "/datasets", json=body, unwrap="dataset", retry_unsafe=True)
 
 
-def _update(dataset: str, name: Union[str, NotGiven], description: Union[str, NotGiven, None]) -> Request:
-    body = compact({"name": name, "description": description})
+def _update(
+    dataset: str,
+    name: Union[str, NotGiven],
+    description: Union[str, NotGiven, None],
+    tiles: Union[bool, NotGiven],
+) -> Request:
+    body = compact({"name": name, "description": description, "tiles": tiles})
     return Request("PATCH", _ds(dataset), json=body, unwrap="dataset")
 
 
@@ -88,10 +99,35 @@ def _add_column(dataset: str, name: str, type: DatasetColumnType) -> Request:
     )
 
 
+def _feature_query(
+    bbox: Optional[Union[BBox, Sequence[float]]],
+    filter: Optional[FeatureFilter],
+    properties: Optional[Union[str, Sequence[str]]],
+) -> Dict[str, Union[str, List[str]]]:
+    """``bbox``, ``filter`` (the name repeated, one per filter) and ``properties`` (comma-separated; ``[]`` sends it
+    empty, for no properties)."""
+    params: Dict[str, Union[str, List[str]]] = {}
+    params.update(query({"bbox": list(bbox) if bbox is not None else None}))
+    if filter is not None:
+        filters = [filter] if isinstance(filter, str) else [str(f) for f in filter]
+        if filters:
+            params["filter"] = filters
+    if properties is not None:
+        params["properties"] = properties if isinstance(properties, str) else ",".join(properties)
+    return params
+
+
 def _list_features(
-    dataset: str, bbox: Optional[Union[BBox, Sequence[float]]], limit: Optional[int], cursor: Optional[str]
+    dataset: str,
+    bbox: Optional[Union[BBox, Sequence[float]]],
+    filter: Optional[FeatureFilter],
+    properties: Optional[Union[str, Sequence[str]]],
+    limit: Optional[int],
+    cursor: Optional[str],
+    count: Optional[bool],
 ) -> Request:
-    params = query({"bbox": list(bbox) if bbox is not None else None, "limit": limit, "cursor": cursor})
+    params = _feature_query(bbox, filter, properties)
+    params.update(query({"limit": limit, "cursor": cursor, "count": count}))
     return Request("GET", f"{_ds(dataset)}/features", params=params)
 
 
@@ -121,15 +157,45 @@ def _put_feature(
     return Request("PUT", _feature_path(dataset, feature_id), json=body)
 
 
+def _patch_feature(
+    dataset: str,
+    feature_id: FeatureId,
+    geometry: Union[Mapping[str, Any], NotGiven],
+    properties: Union[Mapping[str, Any], NotGiven],
+) -> Request:
+    body: Dict[str, Any] = {}
+    if not isinstance(geometry, NotGiven):
+        body["geometry"] = dict(geometry)
+    if not isinstance(properties, NotGiven):
+        body["properties"] = dict(properties)
+    return Request("PATCH", _feature_path(dataset, feature_id), json=body)
+
+
 def _write_features(
-    dataset: str, upsert: Optional[Sequence[FeatureInput]], delete: Optional[Sequence[FeatureId]]
+    dataset: str,
+    upsert: Optional[Sequence[FeatureInput]],
+    patch: Optional[Sequence[FeaturePatch]],
+    delete: Optional[Sequence[FeatureId]],
 ) -> Request:
     body: Dict[str, Any] = {}
     if upsert is not None:
         body["upsert"] = [{"type": "Feature", **f} for f in upsert]
+    if patch is not None:
+        body["patch"] = [dict(p) for p in patch]
     if delete is not None:
         body["delete"] = list(delete)
     return Request("POST", f"{_ds(dataset)}/features", json=body)
+
+
+def _export(
+    dataset: str,
+    bbox: Optional[Union[BBox, Sequence[float]]],
+    filter: Optional[FeatureFilter],
+    properties: Optional[Union[str, Sequence[str]]],
+    timeout: float,
+) -> Request:
+    params = _feature_query(bbox, filter, properties)
+    return Request("GET", f"{_ds(dataset)}/export", params=params, timeout=timeout)
 
 
 def _read_file(file: ImportFile, filename: Optional[str]) -> Tuple[bytes, str]:
@@ -224,14 +290,17 @@ class Datasets(SyncResource):
         geometry_type: Union[DatasetGeometryType, NotGiven] = NOT_GIVEN,
         description: Union[str, NotGiven] = NOT_GIVEN,
         columns: Union[Sequence[DatasetColumn], NotGiven] = NOT_GIVEN,
+        tiles: Union[bool, NotGiven] = NOT_GIVEN,
     ) -> Dataset:
         """``POST /v1/datasets``: an empty dataset.
 
         ``name``: lowercase letters, digits and ``_``, starting with a letter or ``_``, at most 63; also the tile
         layer's name. Leave out ``geometry_type`` for mixed geometry. Up to 50 ``columns``
-        (``{"name": "status", "type": "text"}``). Retried only after 429 ``rate_limited``.
+        (``{"name": "status", "type": "text"}``). ``tiles=True`` serves the dataset's own live vector tiles
+        (``tileJsonUrl``, ``tileUrl``, ``eventsUrl``; default off): any key of the project, publishable keys in
+        browsers too, then reads every column through them. Retried only after 429 ``rate_limited``.
         """
-        return cast(Dataset, self._t.send(_create(name, geometry_type, description, columns)))
+        return cast(Dataset, self._t.send(_create(name, geometry_type, description, columns, tiles)))
 
     def get(self, dataset: str) -> Dataset:
         """``GET /v1/datasets/{name}``."""
@@ -243,10 +312,11 @@ class Datasets(SyncResource):
         *,
         name: Union[str, NotGiven] = NOT_GIVEN,
         description: Union[str, NotGiven, None] = NOT_GIVEN,
+        tiles: Union[bool, NotGiven] = NOT_GIVEN,
     ) -> Dataset:
-        """``PATCH /v1/datasets/{name}``: rename it (409 ``dataset_in_use`` while a tileset uses it) or change its
-        description (``None`` clears it)."""
-        return cast(Dataset, self._t.send(_update(dataset, name, description)))
+        """``PATCH /v1/datasets/{name}``: rename it (409 ``dataset_in_use`` while a tileset uses it), change its
+        description (``None`` clears it), or turn its own tiles on or off (``tiles``). What you leave out stays."""
+        return cast(Dataset, self._t.send(_update(dataset, name, description, tiles)))
 
     def delete(self, dataset: str) -> None:
         """``DELETE /v1/datasets/{name}``: the dataset and every feature in it."""
@@ -267,27 +337,44 @@ class Datasets(SyncResource):
         dataset: str,
         *,
         bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
+        count: Optional[bool] = None,
     ) -> FeaturePage:
         """``GET /v1/datasets/{name}/features``: one page, in the order features were added.
 
-        ``bbox`` ``(west, south, east, north)``: features whose bounding box overlaps it. ``limit`` 1-1000, default
-        100. Pass the page's ``nextCursor`` as ``cursor`` for the next one.
+        ``bbox`` ``(west, south, east, north)``: features whose bounding box overlaps it. ``filter``: one
+        ``column:op:value`` string or a list of them (at most 10, all apply), on declared columns, with ops ``eq``,
+        ``ne``, ``lt``, ``lte``, ``gt``, ``gte``, ``in`` (a comma list of at most 100; ``\\,`` is a comma in a value),
+        ``prefix``, ``contains`` (case-insensitive, text columns) and ``isnull`` / ``notnull`` (no value):
+        ``filter=["status:eq:open", "rating:gte:4"]``. A bad one is 400 ``invalid_filter``. ``properties``: only these
+        columns in each feature (``[]`` for none; an unknown one is 400 ``invalid_properties``).
+
+        ``limit`` 1-1000, default 100. Pass the page's ``nextCursor`` as ``cursor`` for the next one.
+        ``count=True`` adds ``count`` (the matches, whatever the cursor, up to 100,000) and ``countCapped``; with it,
+        ``limit=0`` returns the count alone. A filtered read that runs too long is 400 ``filter_too_broad``; when
+        too many run at once, 503 ``reads_busy``, which is retried.
         """
-        return _page(self._t.send(_list_features(dataset, bbox, limit, cursor)))
+        return _page(self._t.send(_list_features(dataset, bbox, filter, properties, limit, cursor, count)))
 
     def iter_features(
         self,
         dataset: str,
         *,
         bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
     ) -> Iterator[Feature]:
-        """Every feature (in ``bbox``), page after page: ``for f in client.datasets.iter_features("stores"): ...``."""
+        """Every feature (in ``bbox``, matching ``filter``), page after page:
+        ``for f in client.datasets.iter_features("stores"): ...``."""
         cursor: Optional[str] = None
         while True:
-            page = self.list_features(dataset, bbox=bbox, limit=limit, cursor=cursor)
+            page = self.list_features(
+                dataset, bbox=bbox, filter=filter, properties=properties, limit=limit, cursor=cursor
+            )
             yield from page.get("features") or []
             cursor = _next_cursor(dataset, page, cursor)
             if cursor is None:
@@ -309,6 +396,19 @@ class Datasets(SyncResource):
         ``properties`` one value per column (columns left out are ``None``)."""
         return cast(Feature, self._t.send(_put_feature(dataset, feature_id, geometry, properties)))
 
+    def patch_feature(
+        self,
+        dataset: str,
+        feature_id: FeatureId,
+        *,
+        geometry: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+        properties: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+    ) -> Feature:
+        """``PATCH /v1/datasets/{name}/features/{id}``: change a feature that's there and return it. The
+        ``properties`` it names are set (``None`` clears one) and the rest kept; a ``geometry`` replaces the one
+        there. 404 ``not_found`` when there's no such feature."""
+        return cast(Feature, self._t.send(_patch_feature(dataset, feature_id, geometry, properties)))
+
     def delete_feature(self, dataset: str, feature_id: FeatureId) -> None:
         """``DELETE /v1/datasets/{name}/features/{id}``. An id of ``.`` or ``..`` can't go in a URL, so it's
         deleted in a batch."""
@@ -322,14 +422,18 @@ class Datasets(SyncResource):
         dataset: str,
         *,
         upsert: Optional[Sequence[FeatureInput]] = None,
+        patch: Optional[Sequence[FeaturePatch]] = None,
         delete: Optional[Sequence[FeatureId]] = None,
     ) -> WriteFeaturesResult:
-        """``POST /v1/datasets/{name}/features``: up to 1000 upserts and deletes together, in one transaction.
+        """``POST /v1/datasets/{name}/features``: up to 1000 upserts, patches and deletes together, in one
+        transaction (one bad feature and nothing is written).
 
-        ``upsert`` features are added, or replace the feature with the same id; ``delete`` ids that aren't in the
-        dataset are skipped.
+        ``upsert`` features are added, or replace the feature with the same id. ``patch`` changes features that are
+        there, as :meth:`patch_feature` does: ``{"id": ..., "properties"?: ..., "geometry"?: ...}``; a patch of an id
+        that isn't there is 404 ``not_found``. ``delete`` ids that aren't in the dataset are skipped. Patches count
+        as ``updated``.
         """
-        return cast(WriteFeaturesResult, self._t.send(_write_features(dataset, upsert, delete)))
+        return cast(WriteFeaturesResult, self._t.send(_write_features(dataset, upsert, patch, delete)))
 
     def import_file(
         self,
@@ -391,10 +495,20 @@ class Datasets(SyncResource):
             self._t.sleep(interval)
             waited += interval
 
-    def export(self, dataset: str, *, timeout: Optional[float] = None) -> FeatureCollection:
-        """``GET /v1/datasets/{name}/export``: the whole dataset as one GeoJSON FeatureCollection. ``timeout`` is per
-        attempt, default the client's timeout or 120 s, whichever is longer."""
-        req = Request("GET", f"{_ds(dataset)}/export", timeout=self._long(timeout))
+    def export(
+        self,
+        dataset: str,
+        *,
+        bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
+        timeout: Optional[float] = None,
+    ) -> FeatureCollection:
+        """``GET /v1/datasets/{name}/export``: the whole dataset, or what ``bbox`` and ``filter`` match, with only
+        ``properties`` if given (as for :meth:`list_features`), as one GeoJSON FeatureCollection. A bad query is a 400
+        before the download starts. ``timeout`` is per attempt, default the client's timeout or 120 s, whichever is
+        longer."""
+        req = _export(dataset, bbox, filter, properties, self._long(timeout))
         return cast(FeatureCollection, self._t.send(req))
 
 
@@ -414,8 +528,9 @@ class AsyncDatasets(AsyncResource):
         geometry_type: Union[DatasetGeometryType, NotGiven] = NOT_GIVEN,
         description: Union[str, NotGiven] = NOT_GIVEN,
         columns: Union[Sequence[DatasetColumn], NotGiven] = NOT_GIVEN,
+        tiles: Union[bool, NotGiven] = NOT_GIVEN,
     ) -> Dataset:
-        return cast(Dataset, await self._t.send(_create(name, geometry_type, description, columns)))
+        return cast(Dataset, await self._t.send(_create(name, geometry_type, description, columns, tiles)))
 
     async def get(self, dataset: str) -> Dataset:
         return cast(Dataset, await self._t.send(Request("GET", _ds(dataset), unwrap="dataset")))
@@ -426,8 +541,9 @@ class AsyncDatasets(AsyncResource):
         *,
         name: Union[str, NotGiven] = NOT_GIVEN,
         description: Union[str, NotGiven, None] = NOT_GIVEN,
+        tiles: Union[bool, NotGiven] = NOT_GIVEN,
     ) -> Dataset:
-        return cast(Dataset, await self._t.send(_update(dataset, name, description)))
+        return cast(Dataset, await self._t.send(_update(dataset, name, description, tiles)))
 
     async def delete(self, dataset: str) -> None:
         await self._t.send(Request("DELETE", _ds(dataset)))
@@ -444,22 +560,31 @@ class AsyncDatasets(AsyncResource):
         dataset: str,
         *,
         bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
+        count: Optional[bool] = None,
     ) -> FeaturePage:
-        return _page(await self._t.send(_list_features(dataset, bbox, limit, cursor)))
+        return _page(
+            await self._t.send(_list_features(dataset, bbox, filter, properties, limit, cursor, count))
+        )
 
     async def iter_features(
         self,
         dataset: str,
         *,
         bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
         limit: Optional[int] = None,
     ) -> AsyncIterator[Feature]:
         """``async for f in client.datasets.iter_features("stores"): ...``"""
         cursor: Optional[str] = None
         while True:
-            page = await self.list_features(dataset, bbox=bbox, limit=limit, cursor=cursor)
+            page = await self.list_features(
+                dataset, bbox=bbox, filter=filter, properties=properties, limit=limit, cursor=cursor
+            )
             for feature in page.get("features") or []:
                 yield feature
             cursor = _next_cursor(dataset, page, cursor)
@@ -479,6 +604,16 @@ class AsyncDatasets(AsyncResource):
     ) -> Feature:
         return cast(Feature, await self._t.send(_put_feature(dataset, feature_id, geometry, properties)))
 
+    async def patch_feature(
+        self,
+        dataset: str,
+        feature_id: FeatureId,
+        *,
+        geometry: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+        properties: Union[Mapping[str, Any], NotGiven] = NOT_GIVEN,
+    ) -> Feature:
+        return cast(Feature, await self._t.send(_patch_feature(dataset, feature_id, geometry, properties)))
+
     async def delete_feature(self, dataset: str, feature_id: FeatureId) -> None:
         if feature_id in (".", ".."):
             await self.write_features(dataset, delete=[feature_id])
@@ -490,9 +625,10 @@ class AsyncDatasets(AsyncResource):
         dataset: str,
         *,
         upsert: Optional[Sequence[FeatureInput]] = None,
+        patch: Optional[Sequence[FeaturePatch]] = None,
         delete: Optional[Sequence[FeatureId]] = None,
     ) -> WriteFeaturesResult:
-        return cast(WriteFeaturesResult, await self._t.send(_write_features(dataset, upsert, delete)))
+        return cast(WriteFeaturesResult, await self._t.send(_write_features(dataset, upsert, patch, delete)))
 
     async def import_file(
         self,
@@ -537,6 +673,14 @@ class AsyncDatasets(AsyncResource):
             await self._t.sleep(interval)
             waited += interval
 
-    async def export(self, dataset: str, *, timeout: Optional[float] = None) -> FeatureCollection:
-        req = Request("GET", f"{_ds(dataset)}/export", timeout=self._long(timeout))
+    async def export(
+        self,
+        dataset: str,
+        *,
+        bbox: Optional[Union[BBox, Sequence[float]]] = None,
+        filter: Optional[FeatureFilter] = None,
+        properties: Optional[Union[str, Sequence[str]]] = None,
+        timeout: Optional[float] = None,
+    ) -> FeatureCollection:
+        req = _export(dataset, bbox, filter, properties, self._long(timeout))
         return cast(FeatureCollection, await self._t.send(req))

@@ -9,6 +9,7 @@ import pytest
 import respx
 
 from mapsocket import EventType, FraudLevel, FraudSignalCode, MapSocket, MapSocketError
+from mapsocket.types import TrackedUser
 
 Call = Callable[[MapSocket], Any]
 
@@ -818,3 +819,18 @@ def test_dot_segments_are_refused(client: MapSocket, mock: respx.MockRouter, use
     with pytest.raises(MapSocketError):
         client.users.delete(user_id)
     assert not route.called
+
+
+def test_tracked_user_has_recorded_at_and_last_seen_at(client: MapSocket, mock: respx.MockRouter) -> None:
+    user: TrackedUser = {
+        "userId": "u1",
+        "lastSeenAt": "2026-12-27T10:00:05.000Z",
+        "recordedAt": "2026-12-27T10:00:00.000Z",
+    }
+    mock.get("/users/u1").respond(200, json={"user": user})
+    got = client.users.get("u1")
+    assert got["recordedAt"] == "2026-12-27T10:00:00.000Z"
+    assert got["lastSeenAt"] == "2026-12-27T10:00:05.000Z"
+
+    mock.get("/users/u2").respond(200, json={"user": {"userId": "u2", "recordedAt": None}})
+    assert client.users.get("u2")["recordedAt"] is None

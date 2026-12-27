@@ -7,7 +7,7 @@ import email.utils
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import httpx
 
@@ -185,7 +185,8 @@ def fix_body(
 class Request:
     method: str
     path: str
-    params: Dict[str, str] = field(default_factory=dict)
+    params: Mapping[str, Union[str, List[str]]] = field(default_factory=dict)
+    """Query parameters; a list is sent as the same name repeated (``filter=a&filter=b``)."""
     json: Any = None
     content: Optional[Union[str, bytes]] = None
     content_type: Optional[str] = None
