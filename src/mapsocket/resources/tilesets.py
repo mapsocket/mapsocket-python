@@ -71,8 +71,9 @@ def _update(
 
 
 def _build(name: str) -> Request:
-    # Safe to send twice: with a build open, the API answers that one instead of queuing another.
-    return Request("POST", f"{_ts(name)}/build", unwrap="build")
+    # Not safe to send twice: the API answers an open build instead of queuing another, but a first attempt whose
+    # build already ended by the retry would be followed by a second build (and a second of the month's).
+    return Request("POST", f"{_ts(name)}/build", unwrap="build", retry_unsafe=True)
 
 
 def _builds(name: str) -> Request:
@@ -161,8 +162,9 @@ class Tilesets(SyncResource):
 
     def build(self, name: str) -> TileBuild:
         """``POST /v1/tilesets/{name}/build``: Build now, for a tileset with pre-built tiles on. Returns the build
-        queued, or the open one if there is one (so a retry never queues two). Counts against the plan's
-        ``tileBuildsPerMonth`` once it starts.
+        queued, or the open one if there is one. Counts against the plan's ``tileBuildsPerMonth`` once it starts.
+        Retried only after 429 ``rate_limited``: after a timeout or 5xx the build may have been queued (see
+        :meth:`list_builds`).
 
         Errors: 400 ``not_built`` (pre-built tiles off), 409 ``not_running`` (paused or failed: :meth:`deploy` it),
         402 ``plan_limit``, 429 ``build_backoff`` after two failed builds in a row of the same definition

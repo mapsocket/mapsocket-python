@@ -271,12 +271,20 @@ def test_build_errors_and_retries(client: MapSocket, mock: respx.MockRouter, sle
         client.tilesets.build("off")
     assert info.value.code == ErrorCode.NOT_BUILT
 
-    # Build now answers the open build to a second call, so a 503 is retried like any other call.
-    flaky = mock.post("/tilesets/t2/build").mock(
-        side_effect=[httpx.Response(503, json=UNAVAILABLE), httpx.Response(200, json={"build": BUILD})]
+    # A 503 may come after the build was queued, and that build may end before a retry: not retried.
+    down = mock.post("/tilesets/t2/build").respond(503, json=UNAVAILABLE)
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.build("t2")
+    assert info.value.status == 503 and down.call_count == 1 and sleeps == []
+
+    limited = mock.post("/tilesets/t3/build").mock(
+        side_effect=[
+            httpx.Response(429, json=RATE_LIMITED, headers={"Retry-After": "0"}),
+            httpx.Response(202, json={"build": BUILD}),
+        ]
     )
-    assert client.tilesets.build("t2") == BUILD
-    assert flaky.call_count == 2 and len(sleeps) == 1
+    assert client.tilesets.build("t3") == BUILD
+    assert limited.call_count == 2 and len(sleeps) == 1
 
 
 @pytest.mark.anyio

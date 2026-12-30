@@ -237,7 +237,8 @@ is in. The tileset then has `tilesMode`, `build` (its open or last build), `buil
 builds it again now (or returns the open build), `list_builds(name)` gives the last 20, `cancel_build(name, id)`
 stops an open one, and `tiles="on_demand"` turns them off. Errors: 402 `plan_limit` (the plan's built tilesets,
 builds a month or space), 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or failed: `deploy` it),
-429 `build_backoff` after two failed builds in a row (`retry_after`; not retried).
+429 `build_backoff` after two failed builds in a row (`retry_after`; not retried). `build` is retried only after 429
+`rate_limited`: after a timeout or 5xx the build may have been queued, so check `list_builds` before calling again.
 
 ```python
 client.tilesets.update("stores-live", tiles="built")
@@ -393,14 +394,14 @@ except MapSocketError as err:
 
 | `status` | `code` (examples) |
 |---|---|
-| 400 | `invalid_input`, `bad_request`, `invalid_filter`, `invalid_properties`, `filter_too_broad`, `invalid_feature` |
+| 400 | `invalid_input`, `bad_request`, `invalid_filter`, `invalid_properties`, `filter_too_broad`, `invalid_feature`, `not_built` |
 | 401 | `invalid_key` |
 | 402 | `plan_limit` |
 | 403 | `secret_key_required`, `origin_not_allowed`, `hosted_datasets_unavailable` |
 | 404 | `not_found`, `not_published` |
-| 409 | `conflict`, `dataset_exists`, `dataset_in_use`, `not_isochrone`, `geofence_changed`, `refresh_running`, `trip_changed` |
+| 409 | `conflict`, `dataset_exists`, `dataset_in_use`, `not_isochrone`, `geofence_changed`, `refresh_running`, `trip_changed`, `not_running` |
 | 413 | `payload_too_large` |
-| 429 | `rate_limited` (with `retry_after`), `monthly_quota_exceeded` |
+| 429 | `rate_limited` (with `retry_after`), `monthly_quota_exceeded`, `build_backoff` (with `retry_after`) |
 | 502 / 503 | `routing_unavailable`, `worker_unavailable`, `busy`, `reads_busy` |
 | 0 | `network_error`, `timeout` (no response arrived), `invalid_request` and `payload_too_large` (refused by the SDK) |
 
@@ -417,7 +418,7 @@ The SDK retries up to 3 times, with exponential backoff and jitter, on:
 It never retries other 4xx responses or `monthly_quota_exceeded`. Calls that aren't safe to send twice are retried
 only after `429 rate_limited`, which the API sends before doing anything: `fraud.attest()` (its nonce is single
 use), `datasets.create()`, `datasets.add_column()` and `datasets.import_file()` (an append import sent twice would
-load the file twice), `tilesets.create()`, `georef.upload()` and `georef.publish()`, `trips.skip_stop()`,
+load the file twice), `tilesets.create()`, `tilesets.build()`, `georef.upload()` and `georef.publish()`, `trips.skip_stop()`,
 `geofences.refresh()` and `geofences.refresh_isochrones()`. After a timeout, network error or 5xx the first attempt may have worked, so those
 are raised. A 503 `worker_unavailable` (a tileset edit saved but not applied yet) is never retried. A `Retry-After` over 60 seconds is not waited
 out; the error is raised with `retry_after` set so you can schedule the retry yourself.
