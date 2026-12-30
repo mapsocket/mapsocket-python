@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pre-built tiles for tilesets: `tilesets.update(name, tiles="built" | "on_demand")` turns them on and off;
+  `tilesets.build(name)` (`POST /v1/tilesets/{name}/build`: the build queued, or the open one),
+  `tilesets.list_builds(name)` (`GET …/builds`, the last 20, newest first) and `tilesets.cancel_build(name, build_id)`
+  (`DELETE …/builds/{build_id}`), sync and async. `Tileset` has `tilesMode`, `build`, `builtAt` and `builtBytes`.
+  Types `TileBuild`, `TileBuildReason`, `TileBuildStatus` and `TilesMode`; error codes `NOT_BUILT`, `NOT_RUNNING`,
+  `BUILD_BACKOFF` and `TILE_BUILDS_OFF`. `build` is retried only after 429 `rate_limited` (a build queued by a
+  first attempt may end before a retry, which would then start another); 429 `build_backoff` is never retried.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

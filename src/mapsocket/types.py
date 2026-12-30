@@ -85,6 +85,10 @@ __all__ = [
     "RefreshStopReason",
     "RefreshedIsochrone",
     "RegionRef",
+    "TileBuild",
+    "TileBuildReason",
+    "TileBuildStatus",
+    "TilesMode",
     "Tileset",
     "TilesetCreateResult",
     "TilesetLayer",
@@ -1000,6 +1004,34 @@ class TripStopInput(TypedDict, total=False):
 DerivedPoints = Literal["centroid", "point_on_surface"]
 TilesetStatus = Literal["draft", "provisioning", "building", "live", "paused", "failed"]
 TilesetTilesStatus = Literal["live", "quarantined"]
+TilesMode = Literal["built", "on_demand"]
+"""How a tileset's tiles are made: ``built`` (pre-built into a file) or ``on_demand`` (drawn when first asked for)."""
+TileBuildReason = Literal["first", "manual", "definition", "stale", "compact"]
+"""``first`` (pre-built tiles turned on), ``manual`` (``tilesets.build``), ``definition`` (zooms or layers changed),
+``stale`` (rebuilt after a pause), ``compact`` (MapSocket's own, to fold in many edits)."""
+TileBuildStatus = Literal["queued", "running", "built", "swapping", "done", "failed", "canceled"]
+"""Open: ``queued``, ``running``, ``built``, ``swapping``. Ended: ``done`` (served), ``failed``, ``canceled``."""
+
+
+class TileBuild(TypedDict, total=False):
+    """One build of a tileset's pre-built tiles."""
+
+    id: str
+    reason: TileBuildReason
+    status: TileBuildStatus
+    attempt: Optional[int]
+    """Attempts so far (a build is retried after a crash, up to 3 times)."""
+    step: Optional[str]
+    """The builder's current step while it runs; ``None`` otherwise."""
+    rows: Optional[int]
+    """Rows read, tiles written and the file's size, as far as the build got; ``None`` before."""
+    tiles: Optional[int]
+    bytes: Optional[int]
+    error: Optional[str]
+    """Why it failed; ``None`` otherwise."""
+    requestedAt: str
+    startedAt: Optional[str]
+    finishedAt: Optional[str]
 
 
 class _HostedLayerInputBase(TypedDict):
@@ -1059,6 +1091,14 @@ class Tileset(TypedDict, total=False):
     """ISO 8601 time the quarantine lifts; ``None`` unless ``tilesStatus`` is ``quarantined``."""
     lastUpdateAt: Optional[str]
     createdAt: str
+    tilesMode: TilesMode
+    """``built`` while pre-built tiles are on (``tilesets.update(name, tiles="built")``); ``on_demand`` otherwise."""
+    build: Optional[TileBuild]
+    """Its open build, or else its last one; ``None`` when it was never built."""
+    builtAt: Optional[str]
+    """When the file it serves was built; ``None`` while it's served on demand."""
+    builtBytes: Optional[int]
+    """The size of the file it serves; ``None`` while it's served on demand."""
 
 
 class TilesetCreateResult(TypedDict, total=False):
