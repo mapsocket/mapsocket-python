@@ -55,6 +55,15 @@ class ErrorCode(str, enum.Enum):
     WORKER_UNAVAILABLE = "worker_unavailable"
     """503 from ``tilesets.update``: the change was saved, but the tileset's worker couldn't take it yet. Not retried;
     ``tilesets.deploy`` applies it. Also the ``code`` of ``tilesets.create``'s ``deployError``."""
+    # Pre-built tiles.
+    NOT_BUILT = "not_built"
+    """400 from ``tilesets.build``: pre-built tiles are off for the tileset (``tilesets.update(name, tiles="built")``)."""
+    NOT_RUNNING = "not_running"
+    """409 from ``tilesets.build``: the tileset is paused or failed; ``tilesets.deploy`` it first."""
+    BUILD_BACKOFF = "build_backoff"
+    """429 from ``tilesets.build``: its last two builds failed; ``retry_after`` says when. Not retried."""
+    TILE_BUILDS_OFF = "tile_builds_off"
+    """400: this server doesn't build tilesets."""
     # Georeferencer.
     NOT_PUBLISHED = "not_published"
     """404 from ``georef.download``: the map hasn't been published yet."""

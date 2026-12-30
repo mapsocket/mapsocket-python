@@ -213,3 +213,80 @@ def test_a_quarantined_tileset_says_why_and_until_when(client: MapSocket, mock: 
     assert tileset["tilesStatus"] == "quarantined"
     assert tileset["tilesQuarantinedUntil"] == "2026-12-27T12:00:00.000Z"
     assert tileset["tilesStatusReason"]
+
+
+BUILD = {
+    "id": "b1",
+    "reason": "manual",
+    "status": "queued",
+    "attempt": 0,
+    "step": None,
+    "rows": None,
+    "tiles": None,
+    "bytes": None,
+    "error": None,
+    "requestedAt": "2026-12-30T10:00:00.000Z",
+    "startedAt": None,
+    "finishedAt": None,
+}
+
+
+def test_pre_built_tiles_on_build_list_and_cancel(client: MapSocket, mock: respx.MockRouter) -> None:
+    built = {**TILESET, "tilesMode": "built", "build": {**BUILD, "reason": "first"}, "builtAt": None}
+    patched = mock.patch("/tilesets/stores-live").respond(200, json={"tileset": built})
+    queued = mock.post("/tilesets/stores-live/build").respond(202, json={"build": BUILD})
+    mock.get("/tilesets/stores-live/builds").respond(200, json={"builds": [BUILD]})
+    canceled = mock.delete("/tilesets/stores-live/builds/b%2F1").respond(
+        200, json={"build": {**BUILD, "status": "canceled"}}
+    )
+
+    assert client.tilesets.update("stores-live", tiles="built")["tilesMode"] == "built"
+    assert body(patched) == {"tiles": "built"}
+    assert client.tilesets.build("stores-live") == BUILD
+    assert queued.call_count == 1
+    assert client.tilesets.list_builds("stores-live") == [BUILD]
+    assert client.tilesets.cancel_build("stores-live", "b/1")["status"] == "canceled"
+    assert canceled.calls.last.request.url.raw_path == b"/v1/tilesets/stores-live/builds/b%2F1"
+
+
+def test_build_errors_and_retries(client: MapSocket, mock: respx.MockRouter, sleeps: List[float]) -> None:
+    mock.get("/tilesets/t/builds").respond(200, json={})
+    assert client.tilesets.list_builds("t") == []
+
+    backoff = mock.post("/tilesets/t/build").respond(
+        429,
+        json={"error": {"code": "build_backoff", "message": "Its last two builds failed."}},
+        headers={"Retry-After": "3600"},
+    )
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.build("t")
+    assert (info.value.status, info.value.code) == (429, ErrorCode.BUILD_BACKOFF)
+    assert info.value.retry_after == 3600
+    assert backoff.call_count == 1 and sleeps == []
+
+    mock.post("/tilesets/off/build").respond(
+        400, json={"error": {"code": "not_built", "message": "Pre-built tiles are off."}}
+    )
+    with pytest.raises(MapSocketError) as info:
+        client.tilesets.build("off")
+    assert info.value.code == ErrorCode.NOT_BUILT
+
+    # Build now answers the open build to a second call, so a 503 is retried like any other call.
+    flaky = mock.post("/tilesets/t2/build").mock(
+        side_effect=[httpx.Response(503, json=UNAVAILABLE), httpx.Response(200, json={"build": BUILD})]
+    )
+    assert client.tilesets.build("t2") == BUILD
+    assert flaky.call_count == 2 and len(sleeps) == 1
+
+
+@pytest.mark.anyio
+async def test_async_builds(aclient: AsyncMapSocket, mock: respx.MockRouter) -> None:
+    patched = mock.patch("/tilesets/t").respond(200, json={"tileset": {**TILESET, "tilesMode": "on_demand"}})
+    mock.post("/tilesets/t/build").respond(200, json={"build": BUILD})
+    mock.get("/tilesets/t/builds").respond(200, json={"builds": [BUILD]})
+    mock.delete("/tilesets/t/builds/b1").respond(200, json={"build": BUILD})
+    assert (await aclient.tilesets.update("t", tiles="on_demand"))["tilesMode"] == "on_demand"
+    assert body(patched) == {"tiles": "on_demand"}
+    assert await aclient.tilesets.build("t") == BUILD
+    assert await aclient.tilesets.list_builds("t") == [BUILD]
+    assert await aclient.tilesets.cancel_build("t", "b1") == BUILD

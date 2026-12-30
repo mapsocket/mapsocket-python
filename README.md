@@ -100,6 +100,7 @@ asyncio.run(main())
 | `client.datasets.get_import(name, id)` / `list_imports(name)` / `wait_for_import(name, id)` | `/v1/datasets/{name}/imports…` |
 | `client.datasets.export(name, bbox=, filter=, properties=)` | `GET /v1/datasets/{name}/export` |
 | `client.tilesets.list / create / get / update / delete / deploy` | `/v1/tilesets`, `/v1/tilesets/{name}`, `/v1/tilesets/{name}/deploy` |
+| `client.tilesets.build / list_builds / cancel_build` | `/v1/tilesets/{name}/build`, `/v1/tilesets/{name}/builds…` |
 | `client.georef.list / upload / get / update / delete` | `/v1/georef/maps`, `/v1/georef/maps/{id}` |
 | `client.georef.publish(id)` / `wait_for_publish(id)` (polls until ready or failed) | `POST /v1/georef/maps/{id}/publish`, `GET /v1/georef/maps/{id}` |
 | `client.georef.image(id, to=)` / `download(id, to=)` (bytes, or written to a path or file) | `GET /v1/georef/maps/{id}/image`, `/download` |
@@ -229,6 +230,20 @@ that can't happen yet the change is saved and `update()` raises 503 `worker_unav
 name is 409 `conflict`; over the plan's tilesets or layers, 402 `plan_limit`. A tileset's `tilesStatus` is `live`,
 `quarantined` (its tiles paused after crashes of the tile server, with `tilesStatusReason` and
 `tilesQuarantinedUntil`), or `None` while it isn't live (see `status`).
+
+Pre-built tiles (Starter and up, within the plan's builds): `update(name, tiles="built")` has MapSocket build the
+whole tileset into a file and serve that, still following every write; it's served on demand until the first build
+is in. The tileset then has `tilesMode`, `build` (its open or last build), `builtAt` and `builtBytes`. `build(name)`
+builds it again now (or returns the open build), `list_builds(name)` gives the last 20, `cancel_build(name, id)`
+stops an open one, and `tiles="on_demand"` turns them off. Errors: 402 `plan_limit` (the plan's built tilesets,
+builds a month or space), 400 `not_built` (pre-built tiles off), 409 `not_running` (paused or failed: `deploy` it),
+429 `build_backoff` after two failed builds in a row (`retry_after`; not retried).
+
+```python
+client.tilesets.update("stores-live", tiles="built")
+build = client.tilesets.build("stores-live")  # {"id": ..., "status": "queued", ...}
+last = client.tilesets.list_builds("stores-live")[0]  # last["status"] == "done" once it's served
+```
 
 ### Georeferenced maps
 

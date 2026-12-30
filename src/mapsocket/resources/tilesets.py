@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Sequence, Union, cast
 
 from .._core import NOT_GIVEN, NotGiven, Request, compact, path_segment
-from ..types import HostedLayerInput, Tileset, TilesetCreateResult
+from ..types import HostedLayerInput, TileBuild, Tileset, TilesetCreateResult, TilesMode
 from ._base import AsyncResource, SyncResource
 
 __all__ = ["AsyncTilesets", "Tilesets"]
@@ -55,6 +55,7 @@ def _update(
     layers: Union[Sequence[HostedLayerInput], NotGiven],
     attribution: Union[str, NotGiven, None],
     description: Union[str, NotGiven, None],
+    tiles: Union[TilesMode, NotGiven],
 ) -> Request:
     body = compact(
         {
@@ -63,9 +64,23 @@ def _update(
             "layers": _layers(layers),
             "attribution": attribution,
             "description": description,
+            "tiles": tiles,
         }
     )
     return Request("PATCH", _ts(name), json=body, unwrap="tileset")
+
+
+def _build(name: str) -> Request:
+    # Safe to send twice: with a build open, the API answers that one instead of queuing another.
+    return Request("POST", f"{_ts(name)}/build", unwrap="build")
+
+
+def _builds(name: str) -> Request:
+    return Request("GET", f"{_ts(name)}/builds", unwrap="builds")
+
+
+def _cancel_build(name: str, build_id: str) -> Request:
+    return Request("DELETE", f"{_ts(name)}/builds/{path_segment(build_id)}", unwrap="build")
 
 
 def _result(body: Any) -> TilesetCreateResult:
@@ -118,15 +133,21 @@ class Tilesets(SyncResource):
         layers: Union[Sequence[HostedLayerInput], NotGiven] = NOT_GIVEN,
         attribution: Union[str, NotGiven, None] = NOT_GIVEN,
         description: Union[str, NotGiven, None] = NOT_GIVEN,
+        tiles: Union[TilesMode, NotGiven] = NOT_GIVEN,
     ) -> Tileset:
         """``PATCH /v1/tilesets/{name}``: what you leave out stays; ``None`` clears ``attribution`` or
         ``description``. ``layers`` replaces the whole list.
+
+        ``tiles="built"`` turns pre-built tiles on: MapSocket builds the whole tileset into a file and serves that,
+        still following every write; it's served on demand until the first build is in. Within the plan's
+        ``tileBuilds`` (402 ``plan_limit`` over it, with nothing in the call saved). ``tiles="on_demand"`` turns them
+        off: open builds are canceled and the file dropped.
 
         New layers reach a running tileset by restarting its worker (with empty tiles). If that can't happen yet the
         change is saved anyway and this raises ``MapSocketError`` with status 503 and code ``worker_unavailable``
         (:attr:`ErrorCode.WORKER_UNAVAILABLE`), which isn't retried: call :meth:`deploy` to apply it.
         """
-        req = _update(name, min_zoom, max_zoom, layers, attribution, description)
+        req = _update(name, min_zoom, max_zoom, layers, attribution, description, tiles)
         return cast(Tileset, self._t.send(req))
 
     def delete(self, name: str) -> None:
@@ -137,6 +158,25 @@ class Tilesets(SyncResource):
         """``POST /v1/tilesets/{name}/deploy``: start the tileset's worker again, after a failed start, a
         ``worker_unavailable`` on :meth:`update`, or a pause in the dashboard."""
         return cast(Tileset, self._t.send(Request("POST", f"{_ts(name)}/deploy", unwrap="tileset")))
+
+    def build(self, name: str) -> TileBuild:
+        """``POST /v1/tilesets/{name}/build``: Build now, for a tileset with pre-built tiles on. Returns the build
+        queued, or the open one if there is one (so a retry never queues two). Counts against the plan's
+        ``tileBuildsPerMonth`` once it starts.
+
+        Errors: 400 ``not_built`` (pre-built tiles off), 409 ``not_running`` (paused or failed: :meth:`deploy` it),
+        402 ``plan_limit``, 429 ``build_backoff`` after two failed builds in a row of the same definition
+        (``retry_after`` says when; never retried)."""
+        return cast(TileBuild, self._t.send(_build(name)))
+
+    def list_builds(self, name: str) -> List[TileBuild]:
+        """``GET /v1/tilesets/{name}/builds``: its last 20 builds, newest first."""
+        return cast(List[TileBuild], self._t.send(_builds(name)) or [])
+
+    def cancel_build(self, name: str, build_id: str) -> TileBuild:
+        """``DELETE /v1/tilesets/{name}/builds/{build_id}``: cancel an open build; one that already ended is returned
+        as it is."""
+        return cast(TileBuild, self._t.send(_cancel_build(name, build_id)))
 
 
 class AsyncTilesets(AsyncResource):
@@ -170,8 +210,9 @@ class AsyncTilesets(AsyncResource):
         layers: Union[Sequence[HostedLayerInput], NotGiven] = NOT_GIVEN,
         attribution: Union[str, NotGiven, None] = NOT_GIVEN,
         description: Union[str, NotGiven, None] = NOT_GIVEN,
+        tiles: Union[TilesMode, NotGiven] = NOT_GIVEN,
     ) -> Tileset:
-        req = _update(name, min_zoom, max_zoom, layers, attribution, description)
+        req = _update(name, min_zoom, max_zoom, layers, attribution, description, tiles)
         return cast(Tileset, await self._t.send(req))
 
     async def delete(self, name: str) -> None:
@@ -179,3 +220,12 @@ class AsyncTilesets(AsyncResource):
 
     async def deploy(self, name: str) -> Tileset:
         return cast(Tileset, await self._t.send(Request("POST", f"{_ts(name)}/deploy", unwrap="tileset")))
+
+    async def build(self, name: str) -> TileBuild:
+        return cast(TileBuild, await self._t.send(_build(name)))
+
+    async def list_builds(self, name: str) -> List[TileBuild]:
+        return cast(List[TileBuild], await self._t.send(_builds(name)) or [])
+
+    async def cancel_build(self, name: str, build_id: str) -> TileBuild:
+        return cast(TileBuild, await self._t.send(_cancel_build(name, build_id)))
